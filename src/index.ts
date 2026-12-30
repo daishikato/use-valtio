@@ -29,8 +29,12 @@ const createObserver = (proxy: object) => {
       isScheduled = false;
       const current = snapshot(proxy);
       updateLatest(current);
-      // The reducer returns the current one if this render is for its change.
-      rendered = snapFromReducer === current ? current : latest;
+      // React keeps the result of the reducer when it replays a render that was
+      // suspended, so it can be the current one of an earlier call.
+      if (snapFromReducer !== rendered || !isCommittedChanged(rendered)) {
+        // The reducer returns the current one if this render is for its change.
+        rendered = snapFromReducer === current ? current : latest;
+      }
       return rendered;
     },
     commit: (snap: object) => {

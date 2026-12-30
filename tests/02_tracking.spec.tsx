@@ -586,6 +586,22 @@ test('does not look into an object marked with ref', () => {
   expect(onRead).toHaveBeenLastCalledWith(true);
 });
 
+test('does not look into an object that valtio leaves as it is', () => {
+  const map = new Proxy(new Map(), {
+    getOwnPropertyDescriptor: () => {
+      throw new Error('unexpected');
+    },
+  });
+  const state = proxy({ map });
+  const onRead = vi.fn();
+  const Component = () => {
+    onRead(useValtio(state).map === map);
+    return null;
+  };
+  render(<Component />);
+  expect(onRead).toHaveBeenLastCalledWith(true);
+});
+
 test('returns a snapshot that is marked with ref after a read as it is', () => {
   const state = proxy<{ user: { name: string }; saved?: object }>({
     user: { name: 'Ann' },

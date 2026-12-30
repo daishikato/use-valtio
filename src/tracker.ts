@@ -18,7 +18,7 @@ const canTrack = (value: unknown): value is object =>
   typeof value === 'object' &&
   value !== null &&
   !isRef(value) &&
-  Object.prototype.hasOwnProperty.call(value, snapshotBrand);
+  snapshotBrand in value;
 
 const haveSameSource = (prev: object, next: object) =>
   Reflect.get(prev, snapshotBrand) === Reflect.get(next, snapshotBrand);
