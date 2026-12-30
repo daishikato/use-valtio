@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useReducer, useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { batch, proxy, ref, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { proxyMap, proxySet } from 'valtio/vanilla/utils';
@@ -421,31 +421,86 @@ test('shows a write that an effect makes before the subscription', () => {
   expect(container.textContent).toBe('1');
 });
 
-test('does not show a change that is undone before React commits it', () => {
-  // React warns about a write in a render.
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  const state = proxy({ name: 'Ann' });
-  const Name = () => useValtio(state).name;
-  const undo = () => {
-    state.name = 'Ann';
-  };
-  const Undo = () => {
-    undo();
+describe('sees a write that is made before the effects run', () => {
+  beforeEach(() => {
+    // React warns about a write in a render.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const Write = ({ write }: { write: () => void }) => {
+    write();
     return null;
   };
-  const App = ({ isUndone }: { isUndone: boolean }) => (
-    <div>
-      <Name />
-      {isUndone && <Undo />}
-    </div>
-  );
-  const { container, rerender } = render(<App isUndone={false} />);
-  act(() => {
-    state.name = 'Bob';
-    rerender(<App isUndone />);
+
+  test('a write in a render that undoes a change', () => {
+    const state = proxy({ name: 'Ann' });
+    const undo = () => {
+      state.name = 'Ann';
+    };
+    const Name = () => useValtio(state).name;
+    const App = ({ isUndone }: { isUndone: boolean }) => (
+      <div>
+        <Name />
+        {isUndone && <Write write={undo} />}
+      </div>
+    );
+    const { container, rerender } = render(<App isUndone={false} />);
+    act(() => {
+      state.name = 'Bob';
+      rerender(<App isUndone />);
+    });
+    expect(container.textContent).toBe('Ann');
   });
-  expect(container.textContent).toBe('Ann');
-  vi.restoreAllMocks();
+
+  test('a write in a render that changes what a new child reads', () => {
+    const state = proxy({ user: { name: 'Ann', age: 20 } });
+    const changeAge = () => {
+      state.user.age = 21;
+    };
+    const Age = ({ user }: { user: { age: number } }) => user.age;
+    const Component = ({ isOpen }: { isOpen: boolean }) => {
+      const { user } = useValtio(state);
+      return (
+        <div>
+          {user.name}
+          {isOpen && <Write write={changeAge} />}
+          {isOpen && <Age user={user} />}
+        </div>
+      );
+    };
+    const { container, rerender } = render(<Component isOpen={false} />);
+    rerender(<Component isOpen />);
+    expect(container.textContent).toBe('Ann21');
+  });
+
+  test('a write in a layout effect that changes what an effect reads', () => {
+    const state = proxy({ user: { name: 'Ann', age: 20 } });
+    const onEffect = vi.fn();
+    const Child = ({ user }: { user: { age: number } }) => {
+      useLayoutEffect(() => {
+        state.user.age = 21;
+      }, []);
+      useEffect(() => {
+        onEffect(user.age);
+      }, [user]);
+      return null;
+    };
+    const Component = ({ isOpen }: { isOpen: boolean }) => {
+      const { user } = useValtio(state);
+      return (
+        <div>
+          {user.name}
+          {isOpen && <Child user={user} />}
+        </div>
+      );
+    };
+    const { rerender } = render(<Component isOpen={false} />);
+    rerender(<Component isOpen />);
+    expect(onEffect).toHaveBeenLastCalledWith(21);
+  });
 });
 
 test('returns an object marked with ref as it is', () => {

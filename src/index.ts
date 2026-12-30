@@ -9,6 +9,7 @@ const createObserver = (proxy: object) => {
   let committed: object | undefined;
   // Differs from the committed one only in what the component didn't read.
   let latest = rendered;
+  let isSettled = false;
   let isScheduled = false;
 
   const updateLatest = (current: object) => {
@@ -25,6 +26,7 @@ const createObserver = (proxy: object) => {
       updateLatest(current);
       // The reducer returns the current one if this render is for its change.
       rendered = snapFromReducer === current ? current : latest;
+      isSettled = false;
       return rendered;
     },
     commit: (snap: object) => {
@@ -36,12 +38,14 @@ const createObserver = (proxy: object) => {
       if (!isScheduled) {
         const current = snapshot(proxy);
         updateLatest(current);
-        // A change can be undone while its render isn't committed yet.
+        // Until the effects have run, more can be read from the rendered one.
         isScheduled =
-          latest !== current ||
-          (rendered !== committed && isChanged(rendered, current));
+          latest !== current || (!isSettled && rendered !== current);
       }
       return isScheduled;
+    },
+    settle: () => {
+      isSettled = true;
     },
   };
 };
@@ -92,5 +96,6 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     onChange();
     return unsubscribe;
   }, [proxy, observer]);
+  useEffect(() => observer.settle());
   return observer.track(snap) as Snapshot<State>;
 }
