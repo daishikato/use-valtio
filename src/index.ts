@@ -1,15 +1,24 @@
-import { useEffect, useMemo, useReducer } from 'react';
+import { startTransition, useEffect, useReducer, useState } from 'react';
 import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
-import { createProxy, isChanged } from 'proxy-compare';
+import { createTracker } from './tracker.js';
 
-const targetCache = new WeakMap();
-
+/**
+ * Returns a snapshot of a proxy that tracks what the component reads, and
+ * re-renders the component when something that it read changes.
+ *
+ * It is like `useSnapshot` from `valtio`, but a write in `startTransition`
+ * re-renders the component in that transition, at the cost of tearing.
+ *
+ * @example
+ * const Counter = () => {
+ *   const { count } = useValtio(state);
+ *   return <button onClick={() => ++state.count}>{count}</button>;
+ * };
+ */
 export function useValtio<State extends object>(proxy: State): Snapshot<State> {
-  // per-proxy & per-hook affected, it's not ideal but memo compatible
-  // eslint-disable-next-line react-hooks/react-compiler
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const affected = useMemo(() => new WeakMap<object, unknown>(), [proxy]);
+  // Kept across renders, as a memoized child doesn't repeat its reads.
+  const [tracker] = useState(createTracker);
   const [[snapshotFromReducer, proxyFromReducer], rerender] = useReducer<
     readonly [Snapshot<State>, State],
     undefined,
@@ -17,10 +26,7 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
   >(
     (prev) => {
       const nextSnapshot = snapshot(proxy);
-      if (
-        prev[1] === proxy &&
-        !isChanged(prev[0], nextSnapshot, affected, new WeakMap())
-      ) {
+      if (prev[1] === proxy && !tracker.isChanged(prev[0], nextSnapshot)) {
         // not changed
         return prev;
       }
@@ -35,10 +41,16 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     snapshotToReturn = snapshot(proxy);
   }
   useEffect(() => {
-    const unsubscribe = subscribe(proxy, rerender, true);
+    const unsubscribe = subscribe(proxy, rerender);
     rerender();
     return unsubscribe;
   }, [proxy]);
-  const proxyCache = useMemo(() => new WeakMap(), []); // per-hook proxyCache
-  return createProxy(snapshotToReturn, affected, proxyCache, targetCache);
+  useEffect(() => {
+    // The value of a key that only this render has read can be old.
+    if (tracker.isChanged(snapshotToReturn, snapshot(proxy))) {
+      // An urgent update would reveal the state of a pending transition.
+      startTransition(rerender);
+    }
+  });
+  return tracker.track(snapshotToReturn as object) as Snapshot<State>;
 }

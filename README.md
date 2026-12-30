@@ -9,9 +9,14 @@ Another custom hook to use [Valtio](https://github.com/pmndrs/valtio) proxy stat
 
 ## Install
 
-```bash
-npm install valtio use-valtio
-```
+The version to install depends on your version of Valtio:
+
+| Valtio | use-valtio | Install                               |
+| ------ | ---------- | ------------------------------------- |
+| v3     | 0.3        | `npm install valtio use-valtio`       |
+| v2     | 0.2        | `npm install valtio@2 use-valtio@0.2` |
+
+This README is for 0.3, which is ESM only as Valtio v3 is. For 0.2, see [its README](https://github.com/valtiojs/use-valtio/blob/v0.2.1/README.md).
 
 ## Usage
 
@@ -19,7 +24,7 @@ npm install valtio use-valtio
 import { proxy } from 'valtio/vanilla';
 import { useValtio } from 'use-valtio';
 
-const state = proxy({ count });
+const state = proxy({ count: 0 });
 
 const Counter = () => {
   const { count } = useValtio(state);
@@ -53,15 +58,40 @@ It suffers from tearing, but works better with concurrent rendering.
 
 After all, it's a trade-off.
 
-There's one caveat in `useValtio`.
-To make it work with transitions, it forces "sync=true".
-By default, `useSnapshot` works with "sync=false".
+It works for a write in `startTransition`, also if the write is in `batch`.
+It doesn't if `startTransition` is called in `batch`, or in a callback of
+`subscribe`, because Valtio notifies the component after `startTransition` returns.
 
-```js
-const { count } = useValtio(state);
-// That 👆 is equivalent to this 👇.
-const { count } = useSnapshot(state, { sync: true });
+## Differences from `useSnapshot`
+
+`useValtio` tracks what the component reads, as `useSnapshot` does.
+Apart from concurrent rendering, these cases differ:
+
+- A component that reads nothing from the result of `useValtio`
+  re-renders for any change of the state.
+- For a change of something that the component doesn't read,
+  React calls the component function, and then discards the result.
+- `trackWhole` from `valtio` doesn't work with the result of `useValtio`,
+  so don't call it. The component re-renders for any change of an object
+  that it doesn't read under, so get such an object with another `useValtio`:
+
+```jsx
+const { items } = useValtio(state);
+const { items: wholeItems } = useValtio(state);
+useEffect(() => {
+  save(snapshot(state).items);
+}, [wholeItems]);
+return <div>{items[0].name}</div>;
 ```
+
+## Migrating from 0.2
+
+- It requires Valtio v3.
+  See [its migration guide](https://github.com/pmndrs/valtio/blob/main/docs/guides/migrating-to-v3.mdx) too.
+- Replacing an object with an equal one re-renders the components that read it,
+  as with `useSnapshot` in Valtio v3.
+- Functions from `proxy-compare`, such as `trackMemo` and `getUntracked`,
+  don't work with the result of `useValtio`.
 
 ## Examples
 

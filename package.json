@@ -14,14 +14,8 @@
   "exports": {
     "./package.json": "./package.json",
     ".": {
-      "require": {
-        "types": "./dist/cjs/index.d.ts",
-        "default": "./dist/cjs/index.js"
-      },
-      "default": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      }
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "sideEffects": false,
@@ -31,9 +25,7 @@
   ],
   "packageManager": "pnpm@9.4.0",
   "scripts": {
-    "compile": "rm -rf dist && pnpm run '/^compile:.*/'",
-    "compile:esm": "tsc -p tsconfig.esm.json",
-    "compile:cjs": "tsc -p tsconfig.cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json",
+    "compile": "rm -rf dist && tsc -p tsconfig.esm.json",
     "test": "pnpm run '/^test:.*/'",
     "test:format": "prettier -c .",
     "test:lint": "eslint .",
@@ -52,9 +44,6 @@
   "license": "MIT",
   "prettier": {
     "singleQuote": true
-  },
-  "dependencies": {
-    "proxy-compare": "^3.0.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.19.0",
@@ -78,13 +67,13 @@
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.21.0",
     "use-valtio": "link:",
-    "valtio": "^2.1.2",
+    "valtio": "^3.0.0-alpha.0",
     "vite": "^6.0.11",
     "vite-tsconfig-paths": "^5.1.4",
     "vitest": "^3.0.4"
   },
   "peerDependencies": {
     "react": ">=18.0.0",
-    "valtio": "^2.0.0-rc.0"
+    "valtio": "^3.0.0-alpha.0"
   }
 }

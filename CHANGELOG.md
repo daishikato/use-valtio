@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- feat: support valtio v3
+
 ## [0.2.1] - 2026-12-25
 
 ### Changed
