@@ -18,7 +18,7 @@ test.each([
   ['a write', (fn: () => void) => fn()],
   ['a write in batch', batch],
 ])('%s in a transition keeps the old content', async (_name, runWrite) => {
-  const state = proxy({ post: Promise.resolve('first') });
+  const state = proxy({ post: Promise.resolve('first'), views: 0 });
   const Post = () => {
     const [count, setCount] = useState(0);
     const post = use(useValtio(state).post);
@@ -56,6 +56,11 @@ test.each([
   });
   expect(getTexts()).toEqual(['idle', 'first 0']);
 
+  // The component doesn't read this.
+  act(() => {
+    ++state.views;
+  });
+
   await act(async () => screen.getAllByRole('button')[0]!.click());
   expect(getTexts()).toEqual(['pending', 'first 0']);
 
@@ -65,6 +70,38 @@ test.each([
 
   await act(async () => resolve('second'));
   expect(getTexts()).toEqual(['idle', 'second 1']);
+});
+
+test('a second transition keeps the content of the first one', async () => {
+  const state = proxy({ post: Promise.resolve('first') });
+  const Post = () => {
+    const [count, setCount] = useState(0);
+    const post = use(useValtio(state).post);
+    return (
+      <button onClick={() => setCount(count + 1)}>
+        {post} {count}
+      </button>
+    );
+  };
+  const showPost = (post: Promise<string>) =>
+    act(async () =>
+      startTransition(() => {
+        state.post = post;
+      }),
+    );
+  await act(async () => {
+    render(
+      <Suspense fallback="loading">
+        <Post />
+      </Suspense>,
+    );
+  });
+  await showPost(Promise.resolve('second'));
+  await showPost(new Promise(() => {}));
+  const button = screen.getByRole('button');
+  expect(button.textContent).toBe('second 0');
+  await act(async () => button.click());
+  expect(button.textContent).toBe('second 1');
 });
 
 test('a key that is first read in a transition keeps the old content', async () => {

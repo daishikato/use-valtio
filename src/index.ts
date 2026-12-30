@@ -5,15 +5,18 @@ import { createTracker } from './tracker.js';
 
 const createObserver = (proxy: object) => {
   const { track, isChanged, markWhole } = createTracker();
-  let rendered = snapshot(proxy);
   let committed: object | undefined;
   // Differs from the committed one only in what the component didn't read.
-  let latest = rendered;
-  let isSettled = false;
+  let latest = snapshot(proxy);
   let isScheduled = false;
+  // Whether the last write needed no re-render.
+  let isSkipped = false;
+
+  const isCommittedChanged = (current: object) =>
+    !!committed && isChanged(committed, current);
 
   const updateLatest = (current: object) => {
-    if (!committed || !isChanged(committed, current)) {
+    if (!isCommittedChanged(current)) {
       latest = current;
     }
   };
@@ -25,9 +28,7 @@ const createObserver = (proxy: object) => {
       const current = snapshot(proxy);
       updateLatest(current);
       // The reducer returns the current one if this render is for its change.
-      rendered = snapFromReducer === current ? current : latest;
-      isSettled = false;
-      return rendered;
+      return snapFromReducer === current ? current : latest;
     },
     commit: (snap: object) => {
       committed = snap;
@@ -38,15 +39,12 @@ const createObserver = (proxy: object) => {
       if (!isScheduled) {
         const current = snapshot(proxy);
         updateLatest(current);
-        // Until the effects have run, more can be read from the rendered one.
-        isScheduled =
-          latest !== current || (!isSettled && rendered !== current);
+        isScheduled = latest !== current;
+        isSkipped = !isScheduled;
       }
       return isScheduled;
     },
-    settle: () => {
-      isSettled = true;
-    },
+    hasMissed: () => isSkipped && isCommittedChanged(snapshot(proxy)),
   };
 };
 
@@ -96,6 +94,17 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     onChange();
     return unsubscribe;
   }, [proxy, observer]);
-  useEffect(() => observer.settle());
+  useEffect(() => {
+    // A write is skipped by what was read before it, but a render that isn't
+    // committed yet, or an effect, can still read what it has changed.
+    const checkSkipped = () => {
+      if (observer.hasMissed()) {
+        rerender();
+      }
+    };
+    checkSkipped();
+    // for the effects of the component, which run after this one
+    queueMicrotask(checkSkipped);
+  });
   return observer.track(snap) as Snapshot<State>;
 }

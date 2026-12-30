@@ -190,6 +190,19 @@ describe('re-renders only for what the component reads', () => {
     expect(hasB()).toEqual(['true', 2]);
   });
 
+  test('order of keys', () => {
+    const state = proxy<{ [id: string]: number }>({ a: 1, b: 2 });
+    const result = renderRead(state, (snap) => Object.keys(snap).join());
+    expect(result()).toEqual(['a,b', 1]);
+    act(() => {
+      batch(() => {
+        delete state.a;
+        state.a = 1;
+      });
+    });
+    expect(result()).toEqual(['b,a', 2]);
+  });
+
   test('key whose value is read before its presence', () => {
     const state = proxy({ count: 0 });
     const result = renderRead(state, (snap) => [snap.count, 'count' in snap]);
@@ -501,6 +514,52 @@ describe('sees a write that is made before the effects run', () => {
     rerender(<Component isOpen />);
     expect(onEffect).toHaveBeenLastCalledWith(21);
   });
+
+  test('a write in an effect that changes what the next one reads', async () => {
+    const state = proxy({ user: { name: 'Ann', age: 20 } });
+    const onEffect = vi.fn();
+    const Component = () => {
+      const { user } = useValtio(state);
+      useEffect(() => {
+        state.user.age = 21;
+      }, []);
+      useEffect(() => {
+        onEffect(user.age);
+      }, [user]);
+      return <div>{user.name}</div>;
+    };
+    await act(async () => {
+      render(<Component />);
+    });
+    expect(onEffect).toHaveBeenLastCalledWith(21);
+  });
+});
+
+test.each([
+  ['an effect', useEffect],
+  ['a layout effect', useLayoutEffect],
+])('%s that changes what nothing reads runs once', (_name, useAnyEffect) => {
+  const state = proxy({ post: { title: 'first', views: 0 } });
+  const Views = ({ post }: { post: object }) => {
+    useAnyEffect(() => {
+      // The limit is there to end the test if it loops.
+      if (state.post.views < 10) {
+        ++state.post.views;
+      }
+    }, [post]);
+    return null;
+  };
+  const Component = () => {
+    const { post } = useValtio(state);
+    return (
+      <div>
+        {post.title}
+        <Views post={post} />
+      </div>
+    );
+  };
+  render(<Component />);
+  expect(state.post.views).toBe(1);
 });
 
 test('returns an object marked with ref as it is', () => {
@@ -512,6 +571,19 @@ test('returns an object marked with ref as it is', () => {
     snap.saved === saved,
   ]);
   expect(result()).toEqual(['true,true', 1]);
+});
+
+test('does not look into an object marked with ref', () => {
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  const state = proxy({ obj: ref(revoked) });
+  revoke();
+  const onRead = vi.fn();
+  const Component = () => {
+    onRead(useValtio(state).obj === state.obj);
+    return null;
+  };
+  render(<Component />);
+  expect(onRead).toHaveBeenLastCalledWith(true);
 });
 
 test('returns a snapshot that is marked with ref after a read as it is', () => {

@@ -17,8 +17,8 @@ type Node = ProxyHandler<object> & {
 const canTrack = (value: unknown): value is object =>
   typeof value === 'object' &&
   value !== null &&
-  Object.prototype.hasOwnProperty.call(value, snapshotBrand) &&
-  !isRef(value);
+  !isRef(value) &&
+  Object.prototype.hasOwnProperty.call(value, snapshotBrand);
 
 const haveSameSource = (prev: object, next: object) =>
   Reflect.get(prev, snapshotBrand) === Reflect.get(next, snapshotBrand);
