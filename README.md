@@ -80,6 +80,9 @@ Apart from concurrent rendering, these cases differ:
   until the next change. To avoid that, call `useValtio` in the child.
 - After each write to the state, it takes a snapshot to compare what the
   component read. So put many writes to a large array or object in `batch`.
+- If a setter only changes an object that Valtio leaves as it is,
+  such as with `this.date.setTime(value)`, the component doesn't re-render.
+  Write a new value instead, such as `this.date = new Date(value)`.
 - A component that writes to the state while it renders
   can make React throw "Too many re-renders".
 - `trackWhole` from `valtio` doesn't work with the result of `useValtio`,

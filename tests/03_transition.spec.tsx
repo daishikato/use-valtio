@@ -171,6 +171,46 @@ test('an urgent update reads a key that was added before the transition', async 
   expect(button).toHaveTextContent('first Bob');
 });
 
+test('an urgent update reads a key that was added during the last render', async () => {
+  const state = proxy<{
+    post: Promise<string>;
+    authors: Record<string, { name: string }>;
+  }>({ post: Promise.resolve('first'), authors: { a: { name: 'Ann' } } });
+  const Post = () => {
+    const { post, authors } = useValtio(state);
+    const [id, setId] = useState('a');
+    return (
+      <button onClick={() => setId('b')}>
+        {use(post)} {authors[id]!.name}
+      </button>
+    );
+  };
+  const Write = ({ write }: { write: () => void }) => {
+    write();
+    return null;
+  };
+  const addAuthor = () => {
+    state.authors.b = { name: 'Bob' };
+  };
+  const App = ({ isOpen }: { isOpen: boolean }) => (
+    <>
+      <Post />
+      {isOpen && <Write write={addAuthor} />}
+    </>
+  );
+
+  const { rerender } = await act(async () => render(<App isOpen={false} />));
+  await act(async () => rerender(<App isOpen />));
+  await act(async () =>
+    startTransition(() => {
+      state.post = new Promise(() => {});
+    }),
+  );
+  const button = screen.getByRole('button');
+  await act(async () => button.click());
+  expect(button).toHaveTextContent('first Bob');
+});
+
 test('another proxy during a transition keeps the same objects', async () => {
   const states = [
     proxy({ user: { name: 'Ann' }, post: Promise.resolve('first') }),

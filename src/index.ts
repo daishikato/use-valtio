@@ -38,8 +38,10 @@ const createObserver = (proxy: object) => {
     },
     commit: (snap: object) => {
       committed = snap;
-      latest = snap;
       markWhole(snap);
+      // A write can come between the render and the commit.
+      const current = snapshot(proxy);
+      latest = isChanged(snap, current) ? snap : current;
     },
     subscribe: (callback: () => void) => {
       isSubscribed = true;
