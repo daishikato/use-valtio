@@ -72,6 +72,11 @@ Apart from concurrent rendering, these cases differ:
 
 - A component that reads nothing from the result of `useValtio`
   re-renders for any change of the state.
+- A component that starts to read another key, such as `set.has(id)`
+  with a new `id`, can first get an old value, and then re-renders
+  with the current one. A child that renders on its own with an object
+  from its parent can keep the old value until the next change,
+  so call `useValtio` in the child.
 - For a change of something that the component doesn't read,
   React calls the component function, and then discards the result.
 - `trackWhole` from `valtio` doesn't work with the result of `useValtio`,

@@ -1,8 +1,7 @@
-import { useEffect, useReducer, useState } from 'react';
+import { startTransition, useEffect, useReducer, useState } from 'react';
 import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
-import type { Node } from './tracker.js';
 
 /**
  * Returns a snapshot of a proxy that tracks what the component reads, and
@@ -22,28 +21,39 @@ import type { Node } from './tracker.js';
 export function useValtio<State extends object>(proxy: State): Snapshot<State> {
   // Kept across renders, as a memoized child doesn't repeat its reads.
   const [tracker] = useState(createTracker);
-  const getNextNode = () => tracker.getNode(snapshot(proxy) as object);
-  const [[nodeFromReducer, proxyFromReducer], rerender] = useReducer<
-    readonly [Node, State],
+  const takeSnapshot = () => snapshot(proxy) as object;
+  const [[snapshotFromReducer, proxyFromReducer], rerender] = useReducer<
+    readonly [object, State],
     undefined,
     []
   >(
-    (prev) =>
-      prev[1] === proxy && tracker.moveNode(prev[0], snapshot(proxy) as object)
-        ? prev
-        : [getNextNode(), proxy],
+    (prev) => {
+      const nextSnapshot = takeSnapshot();
+      if (prev[1] === proxy && !tracker.isChanged(prev[0], nextSnapshot)) {
+        return prev;
+      }
+      return [nextSnapshot, proxy];
+    },
     undefined,
-    () => [getNextNode(), proxy],
+    () => [takeSnapshot(), proxy],
   );
-  let nodeToReturn = nodeFromReducer;
+  let snapshotToReturn = snapshotFromReducer;
   if (proxyFromReducer !== proxy) {
     rerender();
-    nodeToReturn = getNextNode();
+    snapshotToReturn = takeSnapshot();
   }
   useEffect(() => {
     const unsubscribe = subscribe(proxy, rerender);
     rerender();
     return unsubscribe;
   }, [proxy]);
-  return nodeToReturn.tracked as Snapshot<State>;
+  useEffect(() => {
+    // The snapshot is kept while nothing that was read from it changes, so what
+    // this render was the first to read can be old.
+    if (tracker.isNewReadChanged(snapshotToReturn, takeSnapshot())) {
+      // An urgent update would reveal the state of a pending transition.
+      startTransition(rerender);
+    }
+  });
+  return tracker.track(snapshotToReturn) as Snapshot<State>;
 }
