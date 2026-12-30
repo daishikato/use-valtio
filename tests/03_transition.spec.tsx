@@ -206,3 +206,95 @@ test('another proxy during a transition keeps the same objects', async () => {
   expect(countButton).toHaveTextContent('2');
   expect(onUserChange.mock.calls).toEqual([['Ann'], ['Bob']]);
 });
+
+test('a write outside of a transition shows what the transition wrote', async () => {
+  const state = proxy({ post: Promise.resolve('first'), title: 'title' });
+  const Post = () => {
+    const snap = useValtio(state);
+    // It suspends before it reads the title.
+    return `${use(snap.post)} ${snap.title}`;
+  };
+  await act(async () => {
+    render(
+      <Suspense fallback="loading">
+        <button>
+          <Post />
+        </button>
+      </Suspense>,
+    );
+  });
+  await act(async () =>
+    startTransition(() => {
+      state.post = new Promise(() => {});
+    }),
+  );
+  const button = screen.getByRole('button');
+  expect(button.style.display).toBe('');
+  await act(async () => {
+    state.title = 'new title';
+  });
+  expect(button.style.display).toBe('none');
+});
+
+test('a write that undoes a suspended change shows the content again', async () => {
+  const first = Promise.resolve('first');
+  const state = proxy({ post: first });
+  const Post = () => use(useValtio(state).post);
+  await act(async () => {
+    render(
+      <Suspense fallback="loading">
+        <button>
+          <Post />
+        </button>
+      </Suspense>,
+    );
+  });
+  const button = screen.getByRole('button');
+  expect(button.textContent).toBe('first');
+  expect(button.style.display).toBe('');
+
+  await act(async () => {
+    state.post = new Promise(() => {});
+  });
+  expect(button.style.display).toBe('none');
+
+  await act(async () => {
+    state.post = first;
+  });
+  expect(button.style.display).toBe('');
+});
+
+test('a write to a key that only a suspended render read shows its content', async () => {
+  const state = proxy({
+    title: 'title',
+    post: new Promise<string>(() => {}),
+    views: 0,
+  });
+  const App = () => {
+    const [isOpen, setIsOpen] = useState(false);
+    const snap = useValtio(state);
+    return (
+      <button onClick={() => setIsOpen(true)}>
+        {snap.title}
+        {isOpen && use(snap.post)}
+      </button>
+    );
+  };
+  render(
+    <Suspense fallback="loading">
+      <App />
+    </Suspense>,
+  );
+  act(() => {
+    ++state.views;
+  });
+  const button = screen.getByRole('button');
+  await act(async () => button.click());
+  expect(button.style.display).toBe('none');
+
+  await act(async () => {
+    state.post = Promise.resolve('post');
+  });
+  expect(button.style.display).toBe('');
+  expect(button.textContent).toBe('titlepost');
+});

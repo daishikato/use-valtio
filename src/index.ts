@@ -8,6 +8,8 @@ const createObserver = (proxy: object) => {
   let committed: object | undefined;
   // Differs from the committed one only in what the component didn't read.
   let latest = snapshot(proxy);
+  // Differs from the committed one until React commits it, if it does.
+  let rendered = latest;
   let isScheduled = false;
   // Whether the last write needed no re-render.
   let isSkipped = false;
@@ -28,7 +30,8 @@ const createObserver = (proxy: object) => {
       const current = snapshot(proxy);
       updateLatest(current);
       // The reducer returns the current one if this render is for its change.
-      return snapFromReducer === current ? current : latest;
+      rendered = snapFromReducer === current ? current : latest;
+      return rendered;
     },
     commit: (snap: object) => {
       committed = snap;
@@ -39,7 +42,10 @@ const createObserver = (proxy: object) => {
       if (!isScheduled) {
         const current = snapshot(proxy);
         updateLatest(current);
-        isScheduled = latest !== current;
+        // A render that is suspended has to end if what it read has changed.
+        isScheduled =
+          latest !== current ||
+          (rendered !== committed && isChanged(rendered, current));
         isSkipped = !isScheduled;
       }
       return isScheduled;
@@ -59,6 +65,8 @@ const createObserver = (proxy: object) => {
  *
  * Call it in each component that reads the state. A child that gets an object
  * from its parent, and renders on its own, can read an old value from it.
+ *
+ * `trackWhole` from `valtio` doesn't work with the result.
  *
  * @example
  * const Counter = () => {
