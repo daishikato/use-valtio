@@ -3,17 +3,48 @@ import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
 
-const createView = (proxy: object) => {
-  const snap = snapshot(proxy);
+const createObserver = (proxy: object) => {
+  const { track, isChanged, markWhole } = createTracker();
+  let rendered = snapshot(proxy);
+  let committed: object | undefined;
+  // Differs from the committed one only in what the component didn't read.
+  let latest = rendered;
+  let isScheduled = false;
+
+  const updateLatest = (current: object) => {
+    if (!committed || !isChanged(committed, current)) {
+      latest = current;
+    }
+  };
+
   return {
-    proxy,
-    committed: snap,
-    // Differs from the committed one only in what the component didn't read.
-    latest: snap,
+    track,
+    render: (snapFromReducer: object) => {
+      isScheduled = false;
+      const current = snapshot(proxy);
+      updateLatest(current);
+      // The reducer returns the current one if this render is for its change.
+      rendered = snapFromReducer === current ? current : latest;
+      return rendered;
+    },
+    commit: (snap: object) => {
+      committed = snap;
+      latest = snap;
+      markWhole(snap);
+    },
+    shouldRender: () => {
+      if (!isScheduled) {
+        const current = snapshot(proxy);
+        updateLatest(current);
+        // A change can be undone while its render isn't committed yet.
+        isScheduled =
+          latest !== current ||
+          (rendered !== committed && isChanged(rendered, current));
+      }
+      return isScheduled;
+    },
   };
 };
-
-type View = ReturnType<typeof createView>;
 
 /**
  * Returns a snapshot of a proxy that tracks what the component reads, and
@@ -24,6 +55,9 @@ type View = ReturnType<typeof createView>;
  * call `startTransition` in `batch` or in a callback of `subscribe`, where the
  * re-render comes too late for it.
  *
+ * Call it in each component that reads the state. A child that gets an object
+ * from its parent, and renders on its own, can read an old value from it.
+ *
  * @example
  * const Counter = () => {
  *   const { count } = useValtio(state);
@@ -31,37 +65,32 @@ type View = ReturnType<typeof createView>;
  * };
  */
 export function useValtio<State extends object>(proxy: State): Snapshot<State> {
-  // per-proxy & per-hook tracker, so that a memoized child gets the same object
-  // eslint-disable-next-line react-hooks/react-compiler
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const tracker = useMemo(() => createTracker(), [proxy]);
-  const isViewChanged = (view: View) =>
-    tracker.isChanged(view.committed, snapshot(view.proxy));
-  const [viewFromReducer, rerender] = useReducer<View, undefined, []>(
-    (prev) =>
-      prev.proxy !== proxy || isViewChanged(prev) ? createView(proxy) : prev,
+  // React Compiler would cache the result of `observer.render`.
+  'use no memo';
+  // per-proxy & per-hook observer, so that a memoized child gets the same object
+  const observer = useMemo(() => createObserver(proxy), [proxy]);
+  const [snapFromReducer, rerender] = useReducer(
+    (_prev: object, snap?: object) => snap || snapshot(proxy as object),
     undefined,
-    () => createView(proxy),
+    () => snapshot(proxy as object),
   );
-  let view = viewFromReducer;
-  if (view.proxy !== proxy) {
-    rerender();
-    view = createView(proxy);
+  const snap = observer.render(snapFromReducer);
+  if (snap !== snapFromReducer) {
+    // React can discard a render without a state change, but it keeps the effect
+    // dependencies, so an effect would not run for the new snapshot.
+    rerender(snap);
   }
-  // This render can read a new key, which the committed snapshot can lack.
-  if (!isViewChanged(view)) {
-    view.latest = snapshot(view.proxy);
-  }
-  const snapshotToReturn = view.latest;
   // A layout effect is too late, as a child can read in its own before that.
-  useInsertionEffect(() => {
-    view.committed = snapshotToReturn;
-    tracker.markWhole(snapshotToReturn);
-  });
+  useInsertionEffect(() => observer.commit(snap));
   useEffect(() => {
-    const unsubscribe = subscribe(proxy, rerender);
-    rerender();
+    const onChange = () => {
+      if (observer.shouldRender()) {
+        rerender();
+      }
+    };
+    const unsubscribe = subscribe(proxy, onChange);
+    onChange();
     return unsubscribe;
-  }, [proxy]);
-  return tracker.track(snapshotToReturn) as Snapshot<State>;
+  }, [proxy, observer]);
+  return observer.track(snap) as Snapshot<State>;
 }

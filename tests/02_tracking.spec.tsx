@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useReducer } from 'react';
+import { memo, useEffect, useLayoutEffect, useReducer, useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { batch, proxy, ref, snapshot } from 'valtio/vanilla';
@@ -36,6 +36,10 @@ describe('re-renders only for what the component reads', () => {
     expect(result()).toEqual(['Ann', 1]);
     act(() => {
       state.user.name = 'Bob';
+    });
+    expect(result()).toEqual(['Bob', 2]);
+    act(() => {
+      ++state.user.age;
     });
     expect(result()).toEqual(['Bob', 2]);
   });
@@ -331,6 +335,50 @@ test('reads a key that was added before the render', () => {
   expect(container.textContent).toBe('Ben');
 });
 
+test('does not call the component for a change that it does not read', () => {
+  const state = proxy({ user: { name: 'Ann', age: 20 }, count: 0 });
+  const onRender = vi.fn();
+  const Component = () => {
+    onRender();
+    return <div>{useValtio(state).user.name}</div>;
+  };
+  render(<Component />);
+  act(() => {
+    ++state.count;
+    ++state.user.age;
+  });
+  expect(onRender).toHaveBeenCalledTimes(1);
+});
+
+test('runs an effect again for what only the effect reads', () => {
+  const state = proxy({ user: { name: 'Ann', age: 20, plan: 'free' } });
+  const onEffect = vi.fn();
+  const Component = () => {
+    const { user } = useValtio(state);
+    const [count, setCount] = useState(0);
+    // React calls the component for this, and then discards the result.
+    const [, updateNothing] = useReducer(() => 0, 0);
+    useEffect(() => {
+      onEffect(user.plan);
+    }, [user]);
+    return (
+      <>
+        <button onClick={updateNothing}>{user.name}</button>
+        <button onClick={() => setCount(count + 1)}>{count}</button>
+      </>
+    );
+  };
+  const { getAllByRole } = render(<Component />);
+  act(() => {
+    ++state.user.age;
+  });
+  getAllByRole('button').forEach((button) => act(() => button.click()));
+  act(() => {
+    state.user.plan = 'pro';
+  });
+  expect(onEffect).toHaveBeenLastCalledWith('pro');
+});
+
 test('returns the same object to a memoized child until it changes', () => {
   const state = proxy({ user: { name: 'Ann' }, count: 0 });
   const Child = vi.fn(({ user }: { user: { name: string } }) => user.name);
@@ -371,6 +419,33 @@ test('shows a write that an effect makes before the subscription', () => {
   );
   const { container } = render(<Component />);
   expect(container.textContent).toBe('1');
+});
+
+test('does not show a change that is undone before React commits it', () => {
+  // React warns about a write in a render.
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const state = proxy({ name: 'Ann' });
+  const Name = () => useValtio(state).name;
+  const undo = () => {
+    state.name = 'Ann';
+  };
+  const Undo = () => {
+    undo();
+    return null;
+  };
+  const App = ({ isUndone }: { isUndone: boolean }) => (
+    <div>
+      <Name />
+      {isUndone && <Undo />}
+    </div>
+  );
+  const { container, rerender } = render(<App isUndone={false} />);
+  act(() => {
+    state.name = 'Bob';
+    rerender(<App isUndone />);
+  });
+  expect(container.textContent).toBe('Ann');
+  vi.restoreAllMocks();
 });
 
 test('returns an object marked with ref as it is', () => {

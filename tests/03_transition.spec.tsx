@@ -48,19 +48,19 @@ test.each([
       </>
     );
   };
-  const getButtons = () => screen.getAllByRole('button');
-  const getTexts = () => getButtons().map((button) => button.textContent);
+  const getTexts = () =>
+    screen.getAllByRole('button').map((button) => button.textContent);
 
   await act(async () => {
     render(<App />, { wrapper: StrictMode });
   });
   expect(getTexts()).toEqual(['idle', 'first 0']);
 
-  await act(async () => getButtons()[0]!.click());
+  await act(async () => screen.getAllByRole('button')[0]!.click());
   expect(getTexts()).toEqual(['pending', 'first 0']);
 
   // An urgent update doesn't reveal the pending one.
-  await act(async () => getButtons()[1]!.click());
+  await act(async () => screen.getAllByRole('button')[1]!.click());
   expect(getTexts()).toEqual(['pending', 'first 1']);
 
   await act(async () => resolve('second'));

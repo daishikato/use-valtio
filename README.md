@@ -65,7 +65,8 @@ For `startTransition` to work, note that:
 - What the transition writes can show before it ends:
   if the state is also written outside of a transition,
   even just before it in the same event handler,
-  or when a component mounts, gets another proxy, or starts to read another key.
+  or when a component mounts, is shown again by `Activity`, gets another proxy,
+  or starts to read another key.
 
 ## Differences from `useSnapshot`
 
@@ -77,8 +78,8 @@ Apart from concurrent rendering, these cases differ:
 - A child that renders on its own with an object from its parent,
   and starts to read another key of it, can get an old value
   until the next change. To avoid that, call `useValtio` in the child.
-- For a change of something that the component doesn't read,
-  React calls the component function, and then discards the result.
+- After each write to the state, it takes a snapshot to compare what the
+  component read. So put many writes to a large array or object in `batch`.
 - `trackWhole` from `valtio` doesn't work with the result of `useValtio`,
   so don't call it. The component re-renders for any change of an object
   that it doesn't read under, so get such an object with another `useValtio`:
@@ -98,6 +99,10 @@ return <div>{items[0].name}</div>;
   See [its migration guide](https://github.com/pmndrs/valtio/blob/main/docs/guides/migrating-to-v3.mdx) too.
 - Replacing an object with an equal one re-renders the components that read it,
   as with `useSnapshot` in Valtio v3.
+- After a change in an object, the next render gets a new object, even if the
+  component didn't read what changed, as with `useSnapshot` in Valtio v3.
+  So an effect that depends on the object runs again,
+  and can loop if it changes the object and also sets a React state.
 - Functions from `proxy-compare`, such as `trackMemo` and `getUntracked`,
   don't work with the result of `useValtio`.
 
