@@ -5,30 +5,29 @@ import { createTracker } from './tracker.js';
 
 const createObserver = (proxy: object) => {
   const { track, isChanged, markWhole } = createTracker();
-  let committed: object | undefined;
+  let committed = snapshot(proxy);
   // Differs from the committed one only in what the component didn't read.
-  let latest = snapshot(proxy);
+  let latest = committed;
   // Differs from the committed one until React commits it, if it does.
-  let rendered = latest;
+  let rendered = committed;
+  // False also while `Activity` hides the component, which can still render.
+  let isSubscribed = false;
   let isScheduled = false;
   // Whether the last write needed no re-render.
   let isSkipped = false;
 
+  // Without a subscription, no re-render is pending that would show the change.
   const isCommittedChanged = (current: object) =>
-    !!committed && isChanged(committed, current);
-
-  const updateLatest = (current: object) => {
-    if (!isCommittedChanged(current)) {
-      latest = current;
-    }
-  };
+    isSubscribed && isChanged(committed, current);
 
   return {
     track,
     render: (snapFromReducer: object) => {
       isScheduled = false;
       const current = snapshot(proxy);
-      updateLatest(current);
+      if (!isCommittedChanged(current)) {
+        latest = current;
+      }
       // React keeps the result of the reducer when it replays a render that was
       // suspended, so it can be the current one of an earlier call.
       if (snapFromReducer !== rendered || !isCommittedChanged(rendered)) {
@@ -42,14 +41,24 @@ const createObserver = (proxy: object) => {
       latest = snap;
       markWhole(snap);
     },
+    subscribe: (callback: () => void) => {
+      isSubscribed = true;
+      const unsubscribe = subscribe(proxy, callback);
+      return () => {
+        isSubscribed = false;
+        unsubscribe();
+      };
+    },
     shouldRender: () => {
       if (!isScheduled) {
         const current = snapshot(proxy);
-        updateLatest(current);
+        const isRead = isCommittedChanged(current);
+        if (!isRead) {
+          latest = current;
+        }
         // A render that is suspended has to end if what it read has changed.
         isScheduled =
-          latest !== current ||
-          (rendered !== committed && isChanged(rendered, current));
+          isRead || (rendered !== committed && isChanged(rendered, current));
         isSkipped = !isScheduled;
       }
       return isScheduled;
@@ -102,10 +111,10 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
         rerender();
       }
     };
-    const unsubscribe = subscribe(proxy, onChange);
+    const unsubscribe = observer.subscribe(onChange);
     onChange();
     return unsubscribe;
-  }, [proxy, observer]);
+  }, [observer]);
   useEffect(() => {
     // A write is skipped by what was read before it, but a render that isn't
     // committed yet, or an effect, can still read what it has changed.

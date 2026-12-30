@@ -1,4 +1,11 @@
-import { memo, useEffect, useLayoutEffect, useReducer, useState } from 'react';
+import {
+  Activity,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useState,
+} from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { batch, proxy, ref, snapshot } from 'valtio/vanilla';
@@ -560,6 +567,29 @@ test.each([
   };
   render(<Component />);
   expect(state.post.views).toBe(1);
+});
+
+test('renders the current state while Activity hides the component', () => {
+  const state = proxy<{ users: { [id: string]: { name: string } } }>({
+    users: { a: { name: 'Ann' } },
+  });
+  const Name = ({ id }: { id: string }) => useValtio(state).users[id]!.name;
+  const App = ({ id, isHidden }: { id: string; isHidden: boolean }) => (
+    <Activity mode={isHidden ? 'hidden' : 'visible'}>
+      <p>
+        <Name id={id} />
+      </p>
+    </Activity>
+  );
+  const { container, rerender } = render(<App id="a" isHidden={false} />);
+  rerender(<App id="a" isHidden />);
+  act(() => {
+    state.users.a!.name = 'Amy';
+    state.users.b = { name: 'Bob' };
+    rerender(<App id="b" isHidden />);
+  });
+  rerender(<App id="b" isHidden={false} />);
+  expect(container.textContent).toBe('Bob');
 });
 
 test('returns an object marked with ref as it is', () => {
