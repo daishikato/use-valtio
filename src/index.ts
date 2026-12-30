@@ -1,14 +1,17 @@
-import { startTransition, useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
+import type { Node } from './tracker.js';
 
 /**
  * Returns a snapshot of a proxy that tracks what the component reads, and
  * re-renders the component when something that it read changes.
  *
  * It is like `useSnapshot` from `valtio`, but a write in `startTransition`
- * re-renders the component in that transition, at the cost of tearing.
+ * re-renders the component in that transition, at the cost of tearing. Don't
+ * call `startTransition` in `batch` or in a callback of `subscribe`, where the
+ * re-render comes too late for it.
  *
  * @example
  * const Counter = () => {
@@ -19,38 +22,28 @@ import { createTracker } from './tracker.js';
 export function useValtio<State extends object>(proxy: State): Snapshot<State> {
   // Kept across renders, as a memoized child doesn't repeat its reads.
   const [tracker] = useState(createTracker);
-  const [[snapshotFromReducer, proxyFromReducer], rerender] = useReducer<
-    readonly [Snapshot<State>, State],
+  const getNextNode = () => tracker.getNode(snapshot(proxy) as object);
+  const [[nodeFromReducer, proxyFromReducer], rerender] = useReducer<
+    readonly [Node, State],
     undefined,
     []
   >(
-    (prev) => {
-      const nextSnapshot = snapshot(proxy);
-      if (prev[1] === proxy && !tracker.isChanged(prev[0], nextSnapshot)) {
-        // not changed
-        return prev;
-      }
-      return [nextSnapshot, proxy];
-    },
+    (prev) =>
+      prev[1] === proxy && tracker.moveNode(prev[0], snapshot(proxy) as object)
+        ? prev
+        : [getNextNode(), proxy],
     undefined,
-    () => [snapshot(proxy), proxy],
+    () => [getNextNode(), proxy],
   );
-  let snapshotToReturn = snapshotFromReducer;
+  let nodeToReturn = nodeFromReducer;
   if (proxyFromReducer !== proxy) {
     rerender();
-    snapshotToReturn = snapshot(proxy);
+    nodeToReturn = getNextNode();
   }
   useEffect(() => {
     const unsubscribe = subscribe(proxy, rerender);
     rerender();
     return unsubscribe;
   }, [proxy]);
-  useEffect(() => {
-    // The value of a key that only this render has read can be old.
-    if (tracker.isChanged(snapshotToReturn, snapshot(proxy))) {
-      // An urgent update would reveal the state of a pending transition.
-      startTransition(rerender);
-    }
-  });
-  return tracker.track(snapshotToReturn as object) as Snapshot<State>;
+  return nodeToReturn.tracked as Snapshot<State>;
 }

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { batch, proxy, ref, snapshot } from 'valtio/vanilla';
@@ -236,18 +236,92 @@ describe('re-renders for any change of an object that is used as a whole', () =>
   });
 });
 
-test('shows the current value of a key that an earlier render did not read', () => {
-  const state = proxySet(['a']);
-  const Component = ({ id }: { id: string }) => (
-    <div>{String(useValtio(state).has(id))}</div>
-  );
-  const { container, rerender } = render(<Component id="a" />);
-  act(() => {
-    state.add('b');
+describe('shows the current value of a key that is read later', () => {
+  test('in a render without a change', () => {
+    const state = proxySet(['a']);
+    const Component = ({ id }: { id: string }) => (
+      <div>{String(useValtio(state).has(id))}</div>
+    );
+    const { container, rerender } = render(<Component id="a" />);
+    act(() => {
+      state.add('b');
+    });
+    rerender(<Component id="b" />);
+    expect(container.textContent).toBe('true');
   });
-  rerender(<Component id="b" />);
-  expect(container.textContent).toBe('true');
+
+  test('in a child that renders on its own', () => {
+    const state = proxy({ user: { name: 'Ann', age: 20 } });
+    let showAge: () => void;
+    const Child = ({ user }: { user: { name: string; age: number } }) => {
+      const [isAgeShown, setIsAgeShown] = useState(false);
+      useEffect(() => {
+        showAge = () => setIsAgeShown(true);
+      });
+      return <div>{isAgeShown ? user.age : user.name}</div>;
+    };
+    const Component = () => <Child user={useValtio(state).user} />;
+    const { container } = render(<Component />);
+    act(() => {
+      ++state.user.age;
+    });
+    act(() => showAge());
+    expect(container.textContent).toBe('21');
+    act(() => {
+      ++state.user.age;
+    });
+    expect(container.textContent).toBe('22');
+  });
 });
+
+test('shows an old snapshot of a proxyMap that is stored later', () => {
+  const map = proxyMap([['a', 1]]);
+  const saved = snapshot(map);
+  const state = proxy<{ map: typeof map; saved?: typeof saved }>({ map });
+  const result = renderRead(state, (snap) => [
+    snap.map.has('a'),
+    snap.saved?.get('a'),
+  ]);
+  act(() => {
+    state.map.set('a', 2);
+  });
+  act(() => {
+    state.saved = saved;
+  });
+  expect(result()).toEqual(['true,1', 2]);
+});
+
+test.each([
+  ['map', 'saved'],
+  ['saved', 'map'],
+] as const)(
+  'tracks %s and %s apart, a proxyMap and its old snapshot',
+  (...names) => {
+    const map = proxyMap([
+      ['a', 1],
+      ['b', 1],
+    ]);
+    const state = proxy({ map, saved: snapshot(map) });
+    let showB: () => void;
+    const Child = ({ maps }: { maps: ReadonlyMap<string, number>[] }) => {
+      const [id, setId] = useState('a');
+      useEffect(() => {
+        showB = () => setId('b');
+      });
+      return <div>{maps.map((item) => item.get(id)).join()}</div>;
+    };
+    const Component = () => {
+      const snap = useValtio(state);
+      return <Child maps={names.map((name) => snap[name])} />;
+    };
+    const { container } = render(<Component />);
+    act(() => {
+      state.map.set('b', 2);
+    });
+    act(() => showB());
+    expect(container.textContent).toBe(names[0] === 'map' ? '2,1' : '1,2');
+  },
+);
 
 test('returns an object marked with ref as it is', () => {
   const obj = ref({ count: 0 });
@@ -260,7 +334,23 @@ test('returns an object marked with ref as it is', () => {
   expect(result()).toEqual(['true,true', 1]);
 });
 
-test('keeps tracking a snapshot that is marked with ref later', () => {
+test('returns a snapshot that is marked with ref after a read as it is', () => {
+  const state = proxy<{ user: { name: string }; saved?: object }>({
+    user: { name: 'Ann' },
+  });
+  let saved: object;
+  const result = renderRead(state, (snap) => [
+    snap.user.name,
+    snap.saved === saved,
+  ]);
+  act(() => {
+    saved = ref(snapshot(state).user);
+    state.saved = saved;
+  });
+  expect(result()).toEqual(['Ann,true', 2]);
+});
+
+test('re-renders for a snapshot that is marked with ref later', () => {
   const state = proxy({ user: { name: 'Ann', age: 20 }, showAge: false });
   const result = renderRead(state, (snap) =>
     snap.showAge ? snap.user.age : snap.user.name,
@@ -282,6 +372,9 @@ test('refuses a write to the snapshot', () => {
   renderRead(state, (value) => (snap = value));
   expect(() => (snap.added = 1)).toThrow(TypeError);
   expect(() => delete (snap as { count?: number }).count).toThrow(TypeError);
+  expect(() => Object.defineProperty(snap, 'added', { value: 1 })).toThrow(
+    TypeError,
+  );
   expect(snapshot(state)).toEqual({ count: 0 });
 });
 

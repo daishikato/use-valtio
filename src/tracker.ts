@@ -5,22 +5,25 @@ import {
 
 type Key = string | symbol;
 
-type Reads = {
+// Also the handler of its tracked object, so that all nodes share the traps.
+export type Node = ProxyHandler<object> & {
+  snap: object;
+  tracked: object;
   // Whether the value of the key was read, or only whether the key is there.
   keys: Map<Key, boolean>;
-  ownKeys: boolean;
+  areOwnKeysRead: boolean;
 };
 
-const isObject = (x: unknown): x is object =>
-  typeof x === 'object' && x !== null;
+const canTrack = (value: unknown): value is object =>
+  typeof value === 'object' &&
+  value !== null &&
+  Object.prototype.hasOwnProperty.call(value, snapshotBrand) &&
+  !isRef(value);
 
-const isSnapshot = (value: unknown): boolean =>
-  isObject(value) && Object.prototype.hasOwnProperty.call(value, snapshotBrand);
-
-const haveSameSource = (prev: object, next: object): boolean =>
+const haveSameSource = (prev: object, next: object) =>
   Reflect.get(prev, snapshotBrand) === Reflect.get(next, snapshotBrand);
 
-const areOwnKeysChanged = (prev: object, next: object): boolean => {
+const areOwnKeysChanged = (prev: object, next: object) => {
   const prevKeys = Reflect.ownKeys(prev);
   const nextKeys = Reflect.ownKeys(next);
   return (
@@ -29,99 +32,122 @@ const areOwnKeysChanged = (prev: object, next: object): boolean => {
   );
 };
 
+const recordKey = (node: Node, key: Key, isValueRead: boolean) => {
+  if (key !== snapshotBrand) {
+    node.keys.set(key, isValueRead || !!node.keys.get(key));
+  }
+};
+
 export const createTracker = () => {
-  // Both are keyed by the snapshot.
-  const trackedObjects = new WeakMap<object, object>();
-  const readsMap = new WeakMap<object, Reads>();
+  // Keyed by the snapshot that the node has now.
+  const nodes = new WeakMap<object, Node>();
 
-  const getReads = (snap: object): Reads => {
-    let reads = readsMap.get(snap);
-    if (!reads) {
-      reads = { keys: new Map(), ownKeys: false };
-      readsMap.set(snap, reads);
-    }
-    return reads;
-  };
-
-  const recordKey = (snap: object, key: Key, isValueRead: boolean) => {
-    if (key !== snapshotBrand) {
-      const { keys } = getReads(snap);
-      keys.set(key, isValueRead || !!keys.get(key));
-    }
-  };
-
-  const handler: ProxyHandler<object> = {
-    get(snap, key, receiver) {
-      recordKey(snap, key, true);
-      const desc = Reflect.getOwnPropertyDescriptor(snap, key);
+  const traps = {
+    get(this: Node, _target: object, key: Key, receiver: unknown): unknown {
+      recordKey(this, key, true);
+      const desc = Reflect.getOwnPropertyDescriptor(this.snap, key);
       if (!desc || !('value' in desc)) {
         // A getter runs on the tracked object, so its reads are recorded too.
-        return Reflect.get(snap, key, receiver);
+        return Reflect.get(this.snap, key, receiver);
       }
-      const { value } = desc;
-      // One that was marked with ref after it was tracked stays tracked.
-      return trackedObjects.has(value) || (isSnapshot(value) && !isRef(value))
-        ? track(value)
-        : value;
+      return canTrack(desc.value) ? getNode(desc.value).tracked : desc.value;
     },
-    has(snap, key) {
-      recordKey(snap, key, false);
-      return Reflect.has(snap, key);
+    has(this: Node, _target: object, key: Key) {
+      recordKey(this, key, false);
+      return Reflect.has(this.snap, key);
     },
-    getOwnPropertyDescriptor(snap, key) {
-      recordKey(snap, key, false);
-      return Reflect.getOwnPropertyDescriptor(snap, key);
+    getOwnPropertyDescriptor(this: Node, _target: object, key: Key) {
+      recordKey(this, key, false);
+      return Reflect.getOwnPropertyDescriptor(this.snap, key);
     },
-    ownKeys(snap) {
-      getReads(snap).ownKeys = true;
-      return Reflect.ownKeys(snap);
+    ownKeys(this: Node) {
+      this.areOwnKeysRead = true;
+      return Reflect.ownKeys(this.snap);
     },
     // Other components share the snapshot, so a write to it is refused.
     set: () => false,
     deleteProperty: () => false,
+    defineProperty: () => false,
   };
 
-  const track = (snap: object): object => {
-    let tracked = trackedObjects.get(snap);
-    if (!tracked) {
-      tracked = new Proxy(snap, handler);
-      trackedObjects.set(snap, tracked);
+  const getNode = (snap: object): Node => {
+    const found = nodes.get(snap);
+    if (found) {
+      return found;
     }
-    return tracked;
+    const node: Node = {
+      ...traps,
+      snap,
+      tracked: snap,
+      keys: new Map(),
+      areOwnKeysRead: false,
+    };
+    node.tracked = new Proxy(snap, node);
+    nodes.set(snap, node);
+    return node;
   };
 
   const isChanged = (
-    prev: unknown,
+    node: Node,
     next: unknown,
-    // The pairs compared so far, so that a cycle ends.
-    compared = new Map<unknown, unknown>(),
+    nextSnaps: Map<Node, object>,
   ): boolean => {
-    if (Object.is(prev, next)) {
+    // Ends a cycle, and tells a proxyMap from an old snapshot with its node.
+    if (nextSnaps.has(node)) {
+      return nextSnaps.get(node) !== next;
+    }
+    const { snap, keys, areOwnKeysRead } = node;
+    if (snap === next) {
+      nextSnaps.set(node, snap);
       return false;
     }
-    const reads = isObject(prev) && readsMap.get(prev);
-    // An object with no reads under it is used as a whole.
-    if (!reads || !isObject(next) || !haveSameSource(prev, next)) {
+    if (
+      // An object with no reads under it is used as a whole.
+      (!keys.size && !areOwnKeysRead) ||
+      !canTrack(next) ||
+      !haveSameSource(snap, next)
+    ) {
       return true;
     }
-    if (compared.get(prev) === next) {
-      return false;
-    }
-    compared.set(prev, next);
-    for (const [key, isValueRead] of reads.keys) {
-      const prevDesc = Reflect.getOwnPropertyDescriptor(prev, key);
+    nextSnaps.set(node, next);
+    for (const [key, isValueRead] of keys) {
+      const prevDesc = Reflect.getOwnPropertyDescriptor(snap, key);
       const nextDesc = Reflect.getOwnPropertyDescriptor(next, key);
       if (
         prevDesc?.enumerable !== nextDesc?.enumerable ||
         (isValueRead &&
           (prevDesc?.get !== nextDesc?.get ||
-            isChanged(prevDesc?.value, nextDesc?.value, compared)))
+            isValueChanged(prevDesc?.value, nextDesc?.value, nextSnaps)))
       ) {
         return true;
       }
     }
-    return reads.ownKeys && areOwnKeysChanged(prev, next);
+    return areOwnKeysRead && areOwnKeysChanged(snap, next);
   };
 
-  return { track, isChanged };
+  const isValueChanged = (
+    prev: unknown,
+    next: unknown,
+    nextSnaps: Map<Node, object>,
+  ) => {
+    const node = canTrack(prev) && nodes.get(prev);
+    return node ? isChanged(node, next, nextSnaps) : !Object.is(prev, next);
+  };
+
+  // Moves the node, and those under it, to the next snapshot if nothing that
+  // was read from them changed. So a later read of another key isn't old.
+  const moveNode = (node: Node, next: object) => {
+    const nextSnaps = new Map<Node, object>();
+    if (isChanged(node, next, nextSnaps)) {
+      return false;
+    }
+    nextSnaps.forEach((nextSnap, movedNode) => {
+      nodes.delete(movedNode.snap);
+      movedNode.snap = nextSnap;
+      nodes.set(nextSnap, movedNode);
+    });
+    return true;
+  };
+
+  return { getNode, moveNode };
 };

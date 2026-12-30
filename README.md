@@ -58,9 +58,12 @@ It suffers from tearing, but works better with concurrent rendering.
 
 After all, it's a trade-off.
 
-It works for a write in `startTransition`, also if the write is in `batch`.
-It doesn't if `startTransition` is called in `batch`, or in a callback of
-`subscribe`, because Valtio notifies the component after `startTransition` returns.
+For `startTransition` to work, note that:
+
+- It must be called outside `batch` and callbacks of `subscribe`,
+  because Valtio notifies the component only after they return.
+- While the transition is pending, another write to the state outside of it
+  shows what the transition has written.
 
 ## Differences from `useSnapshot`
 
