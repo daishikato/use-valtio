@@ -3,11 +3,12 @@ import {
   Suspense,
   startTransition,
   use,
+  useEffect,
   useState,
   useTransition,
 } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { batch, proxy } from 'valtio/vanilla';
 import { useValtio } from 'use-valtio';
 
@@ -29,9 +30,9 @@ test.each([
   };
   let resolve: (value: string) => void;
   const App = () => {
-    const [isPending, startTransition] = useTransition();
+    const [isPending, start] = useTransition();
     const fetchNext = () =>
-      startTransition(() =>
+      start(() =>
         runWrite(() => {
           state.post = new Promise((r) => {
             resolve = r;
@@ -74,9 +75,9 @@ test('a key that is first read in a transition keeps the old content', async () 
   const Post = ({ id }: { id: string }) => use(useValtio(state).posts[id]!);
   const App = () => {
     const [id, setId] = useState('a');
-    const [isPending, startTransition] = useTransition();
+    const [isPending, start] = useTransition();
     const showNext = () =>
-      startTransition(() => {
+      start(() => {
         state.posts.b = new Promise((r) => {
           resolve = r;
         });
@@ -131,4 +132,40 @@ test('an urgent update reads a key that was added before the transition', async 
   );
   await act(async () => button.click());
   expect(button).toHaveTextContent('first Bob');
+});
+
+test('another proxy during a transition keeps the same objects', async () => {
+  const states = [
+    proxy({ user: { name: 'Ann' }, post: Promise.resolve('first') }),
+    proxy({ user: { name: 'Bob' }, post: Promise.resolve('second') }),
+  ] as const;
+  const onUserChange = vi.fn();
+  const Post = () => {
+    const [index, setIndex] = useState<0 | 1>(0);
+    const [count, setCount] = useState(0);
+    const { user, post } = useValtio(states[index]);
+    useEffect(() => {
+      onUserChange(user.name);
+    }, [user]);
+    return (
+      <>
+        <button onClick={() => setIndex(1)}>{use(post)}</button>
+        <button onClick={() => setCount(count + 1)}>{count}</button>
+      </>
+    );
+  };
+  await act(async () => {
+    render(<Post />);
+  });
+  const [switchButton, countButton] = screen.getAllByRole('button');
+  await act(async () =>
+    startTransition(() => {
+      states[0].post = new Promise(() => {});
+    }),
+  );
+  await act(async () => switchButton!.click());
+  await act(async () => countButton!.click());
+  await act(async () => countButton!.click());
+  expect(countButton).toHaveTextContent('2');
+  expect(onUserChange.mock.calls).toEqual([['Ann'], ['Bob']]);
 });

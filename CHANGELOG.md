@@ -4,7 +4,7 @@
 
 ### Changed
 
-- feat: support valtio v3
+- feat: support valtio v3, and drop v2 and CommonJS
 
 ## [0.2.1] - 2026-12-25
 

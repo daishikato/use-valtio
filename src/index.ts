@@ -1,13 +1,12 @@
-import { useEffect, useLayoutEffect, useReducer } from 'react';
+import { useEffect, useInsertionEffect, useMemo, useReducer } from 'react';
 import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
 
-const createView = (proxy: object, tracker = createTracker()) => {
+const createView = (proxy: object) => {
   const snap = snapshot(proxy);
   return {
     proxy,
-    tracker,
     committed: snap,
     // Differs from the committed one only in what the component didn't read.
     latest: snap,
@@ -15,22 +14,6 @@ const createView = (proxy: object, tracker = createTracker()) => {
 };
 
 type View = ReturnType<typeof createView>;
-
-const isViewChanged = (view: View) =>
-  view.tracker.isChanged(view.committed, snapshot(view.proxy));
-
-// A render can read a new key, which the committed snapshot can lack.
-const takeLatest = (view: View) => {
-  if (!isViewChanged(view)) {
-    view.latest = snapshot(view.proxy);
-  }
-  return view.latest;
-};
-
-const commit = (view: View, snap: object) => {
-  view.committed = snap;
-  view.tracker.markWhole(snap);
-};
 
 /**
  * Returns a snapshot of a proxy that tracks what the component reads, and
@@ -48,14 +31,15 @@ const commit = (view: View, snap: object) => {
  * };
  */
 export function useValtio<State extends object>(proxy: State): Snapshot<State> {
+  // per-proxy & per-hook tracker, so that a memoized child gets the same object
+  // eslint-disable-next-line react-hooks/react-compiler
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tracker = useMemo(() => createTracker(), [proxy]);
+  const isViewChanged = (view: View) =>
+    tracker.isChanged(view.committed, snapshot(view.proxy));
   const [viewFromReducer, rerender] = useReducer<View, undefined, []>(
-    (prev) => {
-      if (prev.proxy !== proxy) {
-        return createView(proxy);
-      }
-      // The same tracker gives a memoized child the same object if unchanged.
-      return isViewChanged(prev) ? createView(proxy, prev.tracker) : prev;
-    },
+    (prev) =>
+      prev.proxy !== proxy || isViewChanged(prev) ? createView(proxy) : prev,
     undefined,
     () => createView(proxy),
   );
@@ -64,12 +48,20 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     rerender();
     view = createView(proxy);
   }
-  const snapshotToReturn = takeLatest(view);
-  useLayoutEffect(() => commit(view, snapshotToReturn));
+  // This render can read a new key, which the committed snapshot can lack.
+  if (!isViewChanged(view)) {
+    view.latest = snapshot(view.proxy);
+  }
+  const snapshotToReturn = view.latest;
+  // A layout effect is too late, as a child can read in its own before that.
+  useInsertionEffect(() => {
+    view.committed = snapshotToReturn;
+    tracker.markWhole(snapshotToReturn);
+  });
   useEffect(() => {
     const unsubscribe = subscribe(proxy, rerender);
     rerender();
     return unsubscribe;
   }, [proxy]);
-  return view.tracker.track(snapshotToReturn) as Snapshot<State>;
+  return tracker.track(snapshotToReturn) as Snapshot<State>;
 }

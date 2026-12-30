@@ -1,4 +1,4 @@
-import { memo, useEffect, useReducer } from 'react';
+import { memo, useEffect, useLayoutEffect, useReducer } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { batch, proxy, ref, snapshot } from 'valtio/vanilla';
@@ -8,7 +8,6 @@ import { useValtio } from 'use-valtio';
 
 afterEach(cleanup);
 
-// Returns the text on the screen, and how many times it was committed.
 const renderRead = <State extends object>(
   state: State,
   read: (snap: Snapshot<State>) => unknown,
@@ -226,11 +225,14 @@ describe('re-renders for any change of an object that is used as a whole', () =>
     expect(result()).toEqual(['object', 2]);
   });
 
-  test('object that an effect depends on and reads under', () => {
+  test.each([
+    ['an effect', useEffect],
+    ['a layout effect', useLayoutEffect],
+  ])('object that %s depends on and reads under', (_name, useAnyEffect) => {
     const state = proxy({ user: { name: 'Ann', age: 20 }, count: 0 });
     const onSave = vi.fn();
     const Saver = ({ user }: { user: { name: string } }) => {
-      useEffect(() => {
+      useAnyEffect(() => {
         onSave(user.name);
       }, [user]);
       return null;
@@ -436,14 +438,26 @@ test('returns an object that React can freeze', () => {
 
 test('follows another proxy', () => {
   const states = [proxy({ count: 0 }), proxy({ count: 10 })] as const;
-  const Component = ({ index }: { index: 0 | 1 }) => (
-    <div>{useValtio(states[index]).count}</div>
-  );
-  const { container, rerender } = render(<Component index={0} />);
+  const onRender = vi.fn();
+  const onCommit = vi.fn();
+  const Component = ({ index }: { index: 0 | 1 }) => {
+    const { count } = useValtio(states[index]);
+    onRender();
+    useLayoutEffect(() => {
+      onCommit(count);
+    });
+    return null;
+  };
+  const { rerender } = render(<Component index={0} />);
   rerender(<Component index={1} />);
-  expect(container.textContent).toBe('10');
+  expect(onCommit.mock.calls).toEqual([[0], [10]]);
+  onRender.mockClear();
+  act(() => {
+    ++states[0].count;
+  });
+  expect(onRender).not.toHaveBeenCalled();
   act(() => {
     ++states[1].count;
   });
-  expect(container.textContent).toBe('11');
+  expect(onCommit.mock.calls).toEqual([[0], [10], [11]]);
 });

@@ -62,9 +62,10 @@ For `startTransition` to work, note that:
 
 - It must be called outside `batch` and callbacks of `subscribe`,
   because Valtio notifies the component only after they return.
-- While the transition is pending, what it has written can show early:
-  after another write to the state outside of the transition,
-  or when a component mounts or starts to read another key.
+- What the transition writes can show before it ends:
+  if the state is also written outside of a transition,
+  even just before it in the same event handler,
+  or when a component mounts, gets another proxy, or starts to read another key.
 
 ## Differences from `useSnapshot`
 
