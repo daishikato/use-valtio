@@ -1,4 +1,11 @@
-import { StrictMode, Suspense, use, useState, useTransition } from 'react';
+import {
+  StrictMode,
+  Suspense,
+  startTransition,
+  use,
+  useState,
+  useTransition,
+} from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import { batch, proxy } from 'valtio/vanilla';
@@ -57,4 +64,71 @@ test.each([
 
   await act(async () => resolve('second'));
   expect(getTexts()).toEqual(['idle', 'second 1']);
+});
+
+test('a key that is first read in a transition keeps the old content', async () => {
+  const state = proxy<{ posts: Record<string, Promise<string>> }>({
+    posts: { a: Promise.resolve('first') },
+  });
+  let resolve: (value: string) => void;
+  const Post = ({ id }: { id: string }) => use(useValtio(state).posts[id]!);
+  const App = () => {
+    const [id, setId] = useState('a');
+    const [isPending, startTransition] = useTransition();
+    const showNext = () =>
+      startTransition(() => {
+        state.posts.b = new Promise((r) => {
+          resolve = r;
+        });
+        setId('b');
+      });
+    return (
+      <button onClick={showNext}>
+        {isPending ? 'pending ' : 'idle '}
+        <Suspense fallback="loading">
+          <Post id={id} />
+        </Suspense>
+      </button>
+    );
+  };
+
+  await act(async () => {
+    render(<App />, { wrapper: StrictMode });
+  });
+  const button = screen.getByRole('button');
+  await act(async () => button.click());
+  expect(button).toHaveTextContent('pending first');
+  await act(async () => resolve('second'));
+  expect(button).toHaveTextContent('idle second');
+});
+
+test('an urgent update reads a key that was added before the transition', async () => {
+  const state = proxy<{
+    post: Promise<string>;
+    authors: Record<string, { name: string }>;
+  }>({ post: Promise.resolve('first'), authors: { a: { name: 'Ann' } } });
+  const Post = () => {
+    const { post, authors } = useValtio(state);
+    const [id, setId] = useState('a');
+    return (
+      <button onClick={() => setId('b')}>
+        {use(post)} {authors[id]!.name}
+      </button>
+    );
+  };
+
+  await act(async () => {
+    render(<Post />, { wrapper: StrictMode });
+  });
+  const button = screen.getByRole('button');
+  await act(async () => {
+    state.authors.b = { name: 'Bob' };
+  });
+  await act(async () =>
+    startTransition(() => {
+      state.post = new Promise(() => {});
+    }),
+  );
+  await act(async () => button.click());
+  expect(button).toHaveTextContent('first Bob');
 });

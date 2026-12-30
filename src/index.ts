@@ -1,7 +1,36 @@
-import { startTransition, useEffect, useReducer, useState } from 'react';
+import { useEffect, useLayoutEffect, useReducer } from 'react';
 import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
+
+const createView = (proxy: object, tracker = createTracker()) => {
+  const snap = snapshot(proxy);
+  return {
+    proxy,
+    tracker,
+    committed: snap,
+    // Differs from the committed one only in what the component didn't read.
+    latest: snap,
+  };
+};
+
+type View = ReturnType<typeof createView>;
+
+const isViewChanged = (view: View) =>
+  view.tracker.isChanged(view.committed, snapshot(view.proxy));
+
+// A render can read a new key, which the committed snapshot can lack.
+const takeLatest = (view: View) => {
+  if (!isViewChanged(view)) {
+    view.latest = snapshot(view.proxy);
+  }
+  return view.latest;
+};
+
+const commit = (view: View, snap: object) => {
+  view.committed = snap;
+  view.tracker.markWhole(snap);
+};
 
 /**
  * Returns a snapshot of a proxy that tracks what the component reads, and
@@ -19,41 +48,28 @@ import { createTracker } from './tracker.js';
  * };
  */
 export function useValtio<State extends object>(proxy: State): Snapshot<State> {
-  // Kept across renders, as a memoized child doesn't repeat its reads.
-  const [tracker] = useState(createTracker);
-  const takeSnapshot = () => snapshot(proxy) as object;
-  const [[snapshotFromReducer, proxyFromReducer], rerender] = useReducer<
-    readonly [object, State],
-    undefined,
-    []
-  >(
+  const [viewFromReducer, rerender] = useReducer<View, undefined, []>(
     (prev) => {
-      const nextSnapshot = takeSnapshot();
-      if (prev[1] === proxy && !tracker.isChanged(prev[0], nextSnapshot)) {
-        return prev;
+      if (prev.proxy !== proxy) {
+        return createView(proxy);
       }
-      return [nextSnapshot, proxy];
+      // The same tracker gives a memoized child the same object if unchanged.
+      return isViewChanged(prev) ? createView(proxy, prev.tracker) : prev;
     },
     undefined,
-    () => [takeSnapshot(), proxy],
+    () => createView(proxy),
   );
-  let snapshotToReturn = snapshotFromReducer;
-  if (proxyFromReducer !== proxy) {
+  let view = viewFromReducer;
+  if (view.proxy !== proxy) {
     rerender();
-    snapshotToReturn = takeSnapshot();
+    view = createView(proxy);
   }
+  const snapshotToReturn = takeLatest(view);
+  useLayoutEffect(() => commit(view, snapshotToReturn));
   useEffect(() => {
     const unsubscribe = subscribe(proxy, rerender);
     rerender();
     return unsubscribe;
   }, [proxy]);
-  useEffect(() => {
-    // The snapshot is kept while nothing that was read from it changes, so what
-    // this render was the first to read can be old.
-    if (tracker.isNewReadChanged(snapshotToReturn, takeSnapshot())) {
-      // An urgent update would reveal the state of a pending transition.
-      startTransition(rerender);
-    }
-  });
-  return tracker.track(snapshotToReturn) as Snapshot<State>;
+  return view.tracker.track(snapshotToReturn) as Snapshot<State>;
 }

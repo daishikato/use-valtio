@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { memo, useEffect, useReducer } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { batch, proxy, ref, snapshot } from 'valtio/vanilla';
@@ -226,6 +226,73 @@ describe('re-renders for any change of an object that is used as a whole', () =>
     expect(result()).toEqual(['object', 2]);
   });
 
+  test('object that an effect depends on and reads under', () => {
+    const state = proxy({ user: { name: 'Ann', age: 20 }, count: 0 });
+    const onSave = vi.fn();
+    const Saver = ({ user }: { user: { name: string } }) => {
+      useEffect(() => {
+        onSave(user.name);
+      }, [user]);
+      return null;
+    };
+    const Component = () => {
+      const { user, count } = useValtio(state);
+      return (
+        <>
+          <Saver user={user} />
+          {count}
+        </>
+      );
+    };
+    render(<Component />);
+    act(() => {
+      ++state.count;
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    act(() => {
+      ++state.user.age;
+    });
+    expect(onSave).toHaveBeenCalledTimes(2);
+  });
+
+  test('object that a child reads when it renders on its own', () => {
+    const state = proxy({ user: { name: 'Ann', address: { city: 'Oslo' } } });
+    const onRender = vi.fn();
+    const Child = ({ user }: { user: Snapshot<typeof state.user> }) => {
+      const [isOpen, open] = useReducer(() => true, false);
+      onRender(isOpen ? typeof user.address : user.name);
+      return <button onClick={open} />;
+    };
+    const Component = () => <Child user={useValtio(state).user} />;
+    const { getByRole } = render(<Component />);
+    act(() => getByRole('button').click());
+    onRender.mockClear();
+    act(() => {
+      state.user.address.city = 'Rome';
+    });
+    expect(onRender).toHaveBeenCalledTimes(1);
+  });
+
+  test('object that was read under in another proxy', () => {
+    const user = proxy({ name: 'Ann', age: 20 });
+    const states = [proxy({ user }), proxy({ user })] as const;
+    const onCommit = vi.fn();
+    const Component = ({ index }: { index: 0 | 1 }) => {
+      const snap = useValtio(states[index]);
+      useEffect(() => {
+        onCommit();
+      });
+      return <div>{index ? typeof snap.user : snap.user.name}</div>;
+    };
+    const { rerender } = render(<Component index={0} />);
+    rerender(<Component index={1} />);
+    onCommit.mockClear();
+    act(() => {
+      ++user.age;
+    });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+
   test('object that is looked up in a proxySet', () => {
     const state = proxy({ user: { name: 'Ann' }, selected: proxySet() });
     const result = renderRead(state, (snap) => snap.selected.has(snap.user));
@@ -236,23 +303,72 @@ describe('re-renders for any change of an object that is used as a whole', () =>
   });
 });
 
-test('shows the current value of a key that an earlier render did not read', () => {
-  const state = proxySet(['a']);
+test('reads a key that was added before the render', () => {
+  const state = proxy<{ users: Record<string, { name: string }> }>({
+    users: { a: { name: 'Ann' } },
+  });
   const onCommit = vi.fn();
   const Component = ({ id }: { id: string }) => {
-    const hasId = useValtio(state).has(id);
+    const { name } = useValtio(state).users[id]!;
     useEffect(() => {
       onCommit();
     });
-    return <div>{String(hasId)}</div>;
+    return <div>{name}</div>;
   };
   const { container, rerender } = render(<Component id="a" />);
   act(() => {
-    state.add('b');
+    state.users.b = { name: 'Bob' };
   });
   expect(onCommit).toHaveBeenCalledTimes(1);
   rerender(<Component id="b" />);
-  expect(container.textContent).toBe('true');
+  expect(container.textContent).toBe('Bob');
+  expect(onCommit).toHaveBeenCalledTimes(2);
+  act(() => {
+    state.users.b!.name = 'Ben';
+  });
+  expect(container.textContent).toBe('Ben');
+});
+
+test('returns the same object to a memoized child until it changes', () => {
+  const state = proxy({ user: { name: 'Ann' }, count: 0 });
+  const Child = vi.fn(({ user }: { user: { name: string } }) => user.name);
+  const MemoizedChild = memo(Child);
+  const Component = () => {
+    const { user, count } = useValtio(state);
+    return (
+      <div>
+        <MemoizedChild user={user} /> {count}
+      </div>
+    );
+  };
+  const { container } = render(<Component />);
+  act(() => {
+    ++state.count;
+  });
+  expect(container.textContent).toBe('Ann 1');
+  expect(Child).toHaveBeenCalledTimes(1);
+  act(() => {
+    state.user.name = 'Bob';
+  });
+  expect(container.textContent).toBe('Bob 1');
+});
+
+test('shows a write that an effect makes before the subscription', () => {
+  const state = proxy({ count: 0 });
+  const Child = () => {
+    useEffect(() => {
+      ++state.count;
+    }, []);
+    return null;
+  };
+  const Component = () => (
+    <div>
+      {useValtio(state).count}
+      <Child />
+    </div>
+  );
+  const { container } = render(<Component />);
+  expect(container.textContent).toBe('1');
 });
 
 test('returns an object marked with ref as it is', () => {

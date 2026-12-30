@@ -11,6 +11,7 @@ type Node = ProxyHandler<object> & {
   // Whether the value of the key was read, or only whether the key is there.
   keys: Map<Key, boolean>;
   areOwnKeysRead: boolean;
+  isWhole: boolean;
 };
 
 const canTrack = (value: unknown): value is object =>
@@ -21,6 +22,9 @@ const canTrack = (value: unknown): value is object =>
 
 const haveSameSource = (prev: object, next: object) =>
   Reflect.get(prev, snapshotBrand) === Reflect.get(next, snapshotBrand);
+
+const hasReads = ({ keys, areOwnKeysRead }: Node) =>
+  keys.size > 0 || areOwnKeysRead;
 
 const areOwnKeysChanged = (prev: object, next: object) => {
   const prevKeys = Reflect.ownKeys(prev);
@@ -33,11 +37,9 @@ const areOwnKeysChanged = (prev: object, next: object) => {
 
 export const createTracker = () => {
   const nodes = new WeakMap<object, Node>();
-  let hasNewReads = false;
 
   const recordKey = ({ keys }: Node, key: Key, isValueRead: boolean) => {
     if (key !== snapshotBrand && !keys.get(key)) {
-      hasNewReads ||= isValueRead || !keys.has(key);
       keys.set(key, isValueRead);
     }
   };
@@ -61,7 +63,6 @@ export const createTracker = () => {
       return Reflect.getOwnPropertyDescriptor(snap, key);
     },
     ownKeys(this: Node, snap: object) {
-      hasNewReads ||= !this.areOwnKeysRead;
       this.areOwnKeysRead = true;
       return Reflect.ownKeys(snap);
     },
@@ -78,6 +79,7 @@ export const createTracker = () => {
         tracked: snap,
         keys: new Map(),
         areOwnKeysRead: false,
+        isWhole: false,
       };
       node.tracked = new Proxy(snap, node);
       nodes.set(snap, node);
@@ -96,8 +98,8 @@ export const createTracker = () => {
     const node = nodes.get(prev);
     if (
       !node ||
-      // An object with no reads under it is used as a whole.
-      (!node.keys.size && !node.areOwnKeysRead) ||
+      node.isWhole ||
+      !hasReads(node) ||
       !haveSameSource(prev, next)
     ) {
       return true;
@@ -129,14 +131,22 @@ export const createTracker = () => {
     return node.areOwnKeysRead && areOwnKeysChanged(prev, next);
   };
 
-  // Like isChanged, but skipped if there are no new reads since the last call.
-  const isNewReadChanged = (prev: object, next: object) => {
-    if (!hasNewReads) {
-      return false;
+  // An object with no reads under it at the commit is used as a whole. A read
+  // after that, such as one by React's development tools, doesn't change it.
+  const markWhole = (snap: object, marked = new Set<object>()) => {
+    const node = nodes.get(snap);
+    if (!node || marked.has(snap)) {
+      return;
     }
-    hasNewReads = false;
-    return isChanged(prev, next);
+    marked.add(snap);
+    node.isWhole ||= !hasReads(node);
+    node.keys.forEach((_isValueRead, key) => {
+      const value = Reflect.getOwnPropertyDescriptor(snap, key)?.value;
+      if (canTrack(value)) {
+        markWhole(value, marked);
+      }
+    });
   };
 
-  return { track, isChanged, isNewReadChanged };
+  return { track, isChanged, markWhole };
 };
