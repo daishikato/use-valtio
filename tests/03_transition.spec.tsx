@@ -276,42 +276,47 @@ test('a write outside of a transition shows what the transition wrote', async ()
   expect(button.style.display).toBe('none');
 });
 
-test('a write before React continues a render keeps its content', async () => {
-  const state = proxy({ post: Promise.resolve('first'), views: 0 });
-  const onCommit = vi.fn();
-  const addView = () =>
-    startTransition(() => {
-      ++state.views;
-    });
-  const Post = () => {
-    const [id, setId] = useState(1);
-    const { post } = useValtio(state);
-    const showNext = () =>
+// It passes without the fix where React starts over with its transition lanes,
+// which depends on the transitions before it, so it runs twice.
+test.each([1, 2])(
+  'a write before React continues a render keeps its content (run %i)',
+  async () => {
+    const state = proxy({ post: Promise.resolve('first'), views: 0 });
+    const onCommit = vi.fn();
+    const addView = () =>
       startTransition(() => {
-        state.post = Promise.resolve('second');
-        setId(2);
+        ++state.views;
       });
-    if (id === 2 && state.views === 0) {
-      // React continues the render after this, when the promise is resolved.
-      queueMicrotask(addView);
-    }
-    const text = `${id} ${use(post)}`;
-    useEffect(() => {
-      onCommit(text);
+    const Post = () => {
+      const [id, setId] = useState(1);
+      const { post } = useValtio(state);
+      const showNext = () =>
+        startTransition(() => {
+          state.post = Promise.resolve('second');
+          setId(2);
+        });
+      if (id === 2 && state.views === 0) {
+        // React continues the render after this, when the promise is resolved.
+        queueMicrotask(addView);
+      }
+      const text = `${id} ${use(post)}`;
+      useEffect(() => {
+        onCommit(text);
+      });
+      return <button onClick={showNext}>{text}</button>;
+    };
+    await act(async () => {
+      render(
+        <Suspense fallback="loading">
+          <Post />
+        </Suspense>,
+      );
     });
-    return <button onClick={showNext}>{text}</button>;
-  };
-  await act(async () => {
-    render(
-      <Suspense fallback="loading">
-        <Post />
-      </Suspense>,
-    );
-  });
-  await act(async () => screen.getByRole('button').click());
-  expect(onCommit).toHaveBeenLastCalledWith('2 second');
-  expect(onCommit).not.toHaveBeenCalledWith('2 first');
-});
+    await act(async () => screen.getByRole('button').click());
+    expect(onCommit).toHaveBeenLastCalledWith('2 second');
+    expect(onCommit).not.toHaveBeenCalledWith('2 first');
+  },
+);
 
 test('a write that undoes a suspended change shows the content again', async () => {
   const first = Promise.resolve('first');
