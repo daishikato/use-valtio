@@ -56,7 +56,6 @@ test.each([
   });
   expect(getTexts()).toEqual(['idle', 'first 0']);
 
-  // The component doesn't read this.
   act(() => {
     ++state.views;
   });
@@ -64,7 +63,6 @@ test.each([
   await act(async () => screen.getAllByRole('button')[0]!.click());
   expect(getTexts()).toEqual(['pending', 'first 0']);
 
-  // An urgent update doesn't reveal the pending one.
   await act(async () => screen.getAllByRole('button')[1]!.click());
   expect(getTexts()).toEqual(['pending', 'first 1']);
 

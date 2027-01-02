@@ -4,18 +4,14 @@ import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
 
 const createObserver = (proxy: object) => {
-  const { track, isChanged, markWhole } = createTracker();
+  const { track, isChanged, markUnreadAsWhole } = createTracker();
   let committed = snapshot(proxy);
-  // While subscribed, differs from the committed one only in what isn't read.
-  let latest = committed;
-  // Differs from the committed one until React commits it, if it does.
+  let latestUnchanged = committed;
   let rendered = committed;
-  // False also while `Activity` hides the component, which can still render.
   let isSubscribed = false;
   let isScheduled = false;
   let isLastWriteSkipped = false;
 
-  // Without a subscription, no re-render is pending that would show the change.
   const isCommittedChanged = (current: object) =>
     isSubscribed && isChanged(committed, current);
 
@@ -25,22 +21,19 @@ const createObserver = (proxy: object) => {
       isScheduled = false;
       const current = snapshot(proxy);
       if (!isCommittedChanged(current)) {
-        latest = current;
+        latestUnchanged = current;
       }
-      // React keeps the result of the reducer when it replays a render that was
-      // suspended, so it can be the current one of an earlier call.
+      // React doesn't call the reducer again when it replays a suspended render.
       if (snapFromReducer !== rendered || !isCommittedChanged(rendered)) {
-        // The reducer returns the current one if this render is for its change.
-        rendered = snapFromReducer === current ? current : latest;
+        rendered = snapFromReducer === current ? current : latestUnchanged;
       }
       return rendered;
     },
     commit: (snap: object) => {
       committed = snap;
-      markWhole(snap);
-      // A write can come between the render and the commit.
+      markUnreadAsWhole(snap);
       const current = snapshot(proxy);
-      latest = isChanged(snap, current) ? snap : current;
+      latestUnchanged = isChanged(snap, current) ? snap : current;
     },
     subscribe: (callback: () => void) => {
       isSubscribed = true;
@@ -55,9 +48,8 @@ const createObserver = (proxy: object) => {
         const current = snapshot(proxy);
         const isRead = isCommittedChanged(current);
         if (!isRead) {
-          latest = current;
+          latestUnchanged = current;
         }
-        // A render that is suspended has to end if what it read has changed.
         isScheduled =
           isRead || (rendered !== committed && isChanged(rendered, current));
         isLastWriteSkipped = !isScheduled;
@@ -91,7 +83,6 @@ const createObserver = (proxy: object) => {
 export function useValtio<State extends object>(proxy: State): Snapshot<State> {
   // React Compiler would cache the result of `observer.render`.
   'use no memo';
-  // per-proxy & per-hook observer, so that a memoized child gets the same object
   const observer = useMemo(() => createObserver(proxy), [proxy]);
   const [snapFromReducer, rerender] = useReducer(
     (_prev: object, nextSnap?: object) => nextSnap || snapshot(proxy as object),
@@ -100,12 +91,10 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
   );
   const snap = observer.render(snapFromReducer);
   if (snap !== snapFromReducer) {
-    // React can discard a render without a state change, but it keeps the effect
-    // dependencies, so an effect would not run for the new snapshot.
+    // React keeps the effect dependencies of a render that it discards.
     rerender(snap);
   }
-  // It has to run before the layout effects of a child, which can read the
-  // snapshot and write to the state.
+  // A child's layout effect can read the snapshot or write to the state.
   useInsertionEffect(() => observer.commit(snap));
   useEffect(() => {
     const onChange = () => {
@@ -118,16 +107,13 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     return unsubscribe;
   }, [observer]);
   useEffect(() => {
-    // A write is skipped by what was read before it, but a render that isn't
-    // committed yet, or an effect, can still read what it has changed.
-    const checkSkipped = () => {
+    const rerenderIfMissed = () => {
       if (observer.hasMissed()) {
         rerender();
       }
     };
-    checkSkipped();
-    // for the effects of the component, which run after this one
-    queueMicrotask(checkSkipped);
+    rerenderIfMissed();
+    queueMicrotask(rerenderIfMissed);
   });
   return observer.track(snap) as Snapshot<State>;
 }

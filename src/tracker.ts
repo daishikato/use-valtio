@@ -5,11 +5,9 @@ import {
 
 type Key = string | symbol;
 
-// Also the handler of its tracked object, so that all nodes share the traps.
 type Node = ProxyHandler<object> & {
   tracked: object;
-  // Whether the value of the key was read, or only whether the key is there.
-  keys: Map<Key, boolean>;
+  isValueReadByKey: Map<Key, boolean>;
   areOwnKeysRead: boolean;
   isWhole: boolean;
 };
@@ -23,8 +21,8 @@ const canTrack = (value: unknown): value is object =>
 const haveSameSource = (prev: object, next: object) =>
   Reflect.get(prev, snapshotBrand) === Reflect.get(next, snapshotBrand);
 
-const hasReads = ({ keys, areOwnKeysRead }: Node) =>
-  keys.size > 0 || areOwnKeysRead;
+const hasReads = ({ isValueReadByKey, areOwnKeysRead }: Node) =>
+  isValueReadByKey.size > 0 || areOwnKeysRead;
 
 const areOwnKeysChanged = (prev: object, next: object) => {
   const prevKeys = Reflect.ownKeys(prev);
@@ -35,12 +33,16 @@ const areOwnKeysChanged = (prev: object, next: object) => {
   );
 };
 
-export const createTracker = () => {
+export function createTracker() {
   const nodes = new WeakMap<object, Node>();
 
-  const recordKey = ({ keys }: Node, key: Key, isValueRead: boolean) => {
-    if (key !== snapshotBrand && !keys.get(key)) {
-      keys.set(key, isValueRead);
+  const recordKey = (
+    { isValueReadByKey }: Node,
+    key: Key,
+    isValueRead: boolean,
+  ) => {
+    if (key !== snapshotBrand && !isValueReadByKey.get(key)) {
+      isValueReadByKey.set(key, isValueRead);
     }
   };
 
@@ -49,7 +51,6 @@ export const createTracker = () => {
       recordKey(this, key, true);
       const desc = Reflect.getOwnPropertyDescriptor(snap, key);
       if (!desc || !('value' in desc)) {
-        // A getter runs on the tracked object, so its reads are recorded too.
         return Reflect.get(snap, key, receiver);
       }
       return canTrack(desc.value) ? track(desc.value) : desc.value;
@@ -66,7 +67,6 @@ export const createTracker = () => {
       this.areOwnKeysRead = true;
       return Reflect.ownKeys(snap);
     },
-    // Other components share the snapshot, so a write to it is refused.
     set: () => false,
     deleteProperty: () => false,
   };
@@ -77,7 +77,7 @@ export const createTracker = () => {
       node = {
         ...traps,
         tracked: snap,
-        keys: new Map(),
+        isValueReadByKey: new Map(),
         areOwnKeysRead: false,
         isWhole: false,
       };
@@ -104,12 +104,11 @@ export const createTracker = () => {
     ) {
       return true;
     }
-    // so that a cycle ends
     if (compared.get(prev) === next) {
       return false;
     }
     compared.set(prev, next);
-    for (const [key, isValueRead] of node.keys) {
+    for (const [key, isValueRead] of node.isValueReadByKey) {
       const prevDesc = Reflect.getOwnPropertyDescriptor(prev, key);
       const nextDesc = Reflect.getOwnPropertyDescriptor(next, key);
       if (prevDesc?.enumerable !== nextDesc?.enumerable) {
@@ -131,22 +130,20 @@ export const createTracker = () => {
     return node.areOwnKeysRead && areOwnKeysChanged(prev, next);
   };
 
-  // An object with no reads under it at this time is used as a whole. A read
-  // after that, such as one by React's development tools, doesn't change it.
-  const markWhole = (snap: object, marked = new Set<object>()) => {
+  const markUnreadAsWhole = (snap: object, marked = new Set<object>()) => {
     const node = nodes.get(snap);
     if (!node || marked.has(snap)) {
       return;
     }
     marked.add(snap);
     node.isWhole ||= !hasReads(node);
-    node.keys.forEach((_isValueRead, key) => {
+    node.isValueReadByKey.forEach((_isValueRead, key) => {
       const value = Reflect.getOwnPropertyDescriptor(snap, key)?.value;
       if (canTrack(value)) {
-        markWhole(value, marked);
+        markUnreadAsWhole(value, marked);
       }
     });
   };
 
-  return { track, isChanged, markWhole };
-};
+  return { track, isChanged, markUnreadAsWhole };
+}
