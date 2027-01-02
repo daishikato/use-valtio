@@ -34,7 +34,7 @@ const areOwnKeysChanged = (prev: object, next: object) => {
 };
 
 export function createTracker() {
-  const nodes = new WeakMap<object, Node>();
+  const nodeBySnap = new WeakMap<object, Node>();
 
   const recordKey = (
     { isValueReadByKey }: Node,
@@ -72,7 +72,7 @@ export function createTracker() {
   };
 
   const track = (snap: object): object => {
-    let node = nodes.get(snap);
+    let node = nodeBySnap.get(snap);
     if (!node) {
       node = {
         ...traps,
@@ -82,7 +82,7 @@ export function createTracker() {
         isWhole: false,
       };
       node.tracked = new Proxy(snap, node);
-      nodes.set(snap, node);
+      nodeBySnap.set(snap, node);
     }
     return node.tracked;
   };
@@ -90,12 +90,12 @@ export function createTracker() {
   const isChanged = (
     prev: object,
     next: object,
-    compared = new Map<object, object>(),
+    comparedNextByPrev = new Map<object, object>(),
   ): boolean => {
     if (prev === next) {
       return false;
     }
-    const node = nodes.get(prev);
+    const node = nodeBySnap.get(prev);
     if (
       !node ||
       node.isWhole ||
@@ -104,10 +104,10 @@ export function createTracker() {
     ) {
       return true;
     }
-    if (compared.get(prev) === next) {
+    if (comparedNextByPrev.get(prev) === next) {
       return false;
     }
-    compared.set(prev, next);
+    comparedNextByPrev.set(prev, next);
     for (const [key, isValueRead] of node.isValueReadByKey) {
       const prevDesc = Reflect.getOwnPropertyDescriptor(prev, key);
       const nextDesc = Reflect.getOwnPropertyDescriptor(next, key);
@@ -120,7 +120,7 @@ export function createTracker() {
         if (
           prevDesc?.get !== nextDesc?.get ||
           (canTrack(prevValue) && canTrack(nextValue)
-            ? isChanged(prevValue, nextValue, compared)
+            ? isChanged(prevValue, nextValue, comparedNextByPrev)
             : !Object.is(prevValue, nextValue))
         ) {
           return true;
@@ -131,7 +131,7 @@ export function createTracker() {
   };
 
   const markUnreadAsWhole = (snap: object, marked = new Set<object>()) => {
-    const node = nodes.get(snap);
+    const node = nodeBySnap.get(snap);
     if (!node || marked.has(snap)) {
       return;
     }
