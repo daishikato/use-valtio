@@ -109,7 +109,7 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     // dependencies, so an effect would not run for the new snapshot.
     rerender(snap);
   }
-  // `useEffect` is too late, as a child's runs before it and can read the result.
+  // Before any `useEffect`, as a child's runs first and can read the snapshot.
   useIsomorphicLayoutEffect(() => observer.commit(snap));
   useEffect(() => {
     const onChange = () => {
