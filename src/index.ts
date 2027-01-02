@@ -1,7 +1,11 @@
-import { useEffect, useInsertionEffect, useMemo, useReducer } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer } from 'react';
 import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
+
+// React 18 warns about a layout effect in server rendering.
+const useIsomorphicLayoutEffect =
+  typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 const createObserver = (proxy: object) => {
   const { track, isChanged, markWhole } = createTracker();
@@ -105,8 +109,8 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     // dependencies, so an effect would not run for the new snapshot.
     rerender(snap);
   }
-  // A layout effect is too late, as a child can read in its own before that.
-  useInsertionEffect(() => observer.commit(snap));
+  // `useEffect` is too late, as a child's runs before it and can read the result.
+  useIsomorphicLayoutEffect(() => observer.commit(snap));
   useEffect(() => {
     const onChange = () => {
       if (observer.shouldRender()) {

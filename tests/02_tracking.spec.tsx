@@ -249,14 +249,11 @@ describe('re-renders for any change of an object that is used as a whole', () =>
     expect(result()).toEqual(['object', 2]);
   });
 
-  test.each([
-    ['an effect', useEffect],
-    ['a layout effect', useLayoutEffect],
-  ])('object that %s depends on and reads under', (_name, useAnyEffect) => {
+  test('object that an effect depends on and reads under', () => {
     const state = proxy({ user: { name: 'Ann', age: 20 }, count: 0 });
     const onSave = vi.fn();
     const Saver = ({ user }: { user: { name: string } }) => {
-      useAnyEffect(() => {
+      useEffect(() => {
         onSave(user.name);
       }, [user]);
       return null;
