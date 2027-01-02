@@ -542,28 +542,55 @@ describe('sees a write that is made before the effects run', () => {
 test.each([
   ['an effect', useEffect],
   ['a layout effect', useLayoutEffect],
-])('%s that changes what nothing reads runs once', (_name, useAnyEffect) => {
-  const state = proxy({ post: { title: 'first', views: 0 } });
-  const Views = ({ post }: { post: object }) => {
-    useAnyEffect(() => {
-      // The limit is there to end the test if it loops.
-      if (state.post.views < 10) {
-        ++state.post.views;
-      }
-    }, [post]);
+])(
+  '%s that changes what nothing reads runs once per change',
+  (_name, useAnyEffect) => {
+    const state = proxy({ post: { title: 'first', views: 0 } });
+    const Views = ({ post }: { post: object }) => {
+      useAnyEffect(() => {
+        // The limit is there to end the test if it loops.
+        if (state.post.views < 10) {
+          ++state.post.views;
+        }
+      }, [post]);
+      return null;
+    };
+    const Component = () => {
+      const { post } = useValtio(state);
+      return (
+        <div>
+          {post.title}
+          <Views post={post} />
+        </div>
+      );
+    };
+    render(<Component />);
+    expect(state.post.views).toBe(1);
+    act(() => {
+      state.post.title = 'second';
+    });
+    expect(state.post.views).toBe(2);
+  },
+);
+
+test('a layout effect that changes the object that it reads runs once per change', () => {
+  const state = proxy({ label: { text: 'first', width: 0 } });
+  const onMeasure = vi.fn();
+  const Measure = ({ label }: { label: { text: string } }) => {
+    useLayoutEffect(() => {
+      onMeasure();
+      state.label.width = label.text.length;
+    }, [label]);
     return null;
   };
-  const Component = () => {
-    const { post } = useValtio(state);
-    return (
-      <div>
-        {post.title}
-        <Views post={post} />
-      </div>
-    );
-  };
+  const Component = () => <Measure label={useValtio(state).label} />;
   render(<Component />);
-  expect(state.post.views).toBe(1);
+  expect(onMeasure).toHaveBeenCalledTimes(1);
+  act(() => {
+    state.label.text = 'second';
+  });
+  expect(onMeasure).toHaveBeenCalledTimes(2);
+  expect(state.label.width).toBe(6);
 });
 
 test('renders the current state while Activity hides the component', () => {
