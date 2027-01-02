@@ -81,6 +81,8 @@ Apart from concurrent rendering, these cases differ:
 - A child that renders on its own with an object from its parent,
   and starts to read another key of it, can get an old value
   until the next change. To avoid that, call `useValtio` in the child.
+- If a child reads under an object only in a layout effect, the component
+  re-renders for any change of that object.
 - After each write to the state, it takes a snapshot to compare what the
   component read. So put many writes to a large array or object in `batch`.
 - If a setter only changes an object that Valtio leaves as it is,
@@ -111,9 +113,8 @@ return <div>{items[0].name}</div>;
 - After a change in an object, the next render gets a new object, even if the
   component didn't read what changed, as with `useSnapshot` in Valtio v3.
   So an effect that depends on the object runs again,
-  and can loop if it changes the object and also sets a React state.
-- With React 18, server rendering logs a warning about `useLayoutEffect`,
-  as with `useSnapshot` in Valtio v3.
+  and can loop if it changes the object and also sets a React state,
+  or if only effects read under the object.
 - Functions from `proxy-compare`, such as `trackMemo` and `getUntracked`,
   don't work with the result of `useValtio`.
 

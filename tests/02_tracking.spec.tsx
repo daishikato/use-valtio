@@ -266,11 +266,14 @@ describe('re-renders for any change of an object that is used as a whole', () =>
     expect(result()).toEqual(['object', 2]);
   });
 
-  test('object that an effect depends on and reads under', () => {
+  test.each([
+    ['an effect', useEffect],
+    ['a layout effect', useLayoutEffect],
+  ])('object that %s depends on and reads under', (_name, useAnyEffect) => {
     const state = proxy({ user: { name: 'Ann', age: 20 }, count: 0 });
     const onSave = vi.fn();
     const Saver = ({ user }: { user: { name: string } }) => {
-      useEffect(() => {
+      useAnyEffect(() => {
         onSave(user.name);
       }, [user]);
       return null;
@@ -589,26 +592,6 @@ test.each([
     expect(state.post.views).toBe(2);
   },
 );
-
-test('a layout effect that changes the object that it reads runs once per change', () => {
-  const state = proxy({ label: { text: 'first', width: 0 } });
-  const onMeasure = vi.fn();
-  const Measure = ({ label }: { label: { text: string } }) => {
-    useLayoutEffect(() => {
-      onMeasure();
-      state.label.width = label.text.length;
-    }, [label]);
-    return null;
-  };
-  const Component = () => <Measure label={useValtio(state).label} />;
-  render(<Component />);
-  expect(onMeasure).toHaveBeenCalledTimes(1);
-  act(() => {
-    state.label.text = 'second';
-  });
-  expect(onMeasure).toHaveBeenCalledTimes(2);
-  expect(state.label.width).toBe(6);
-});
 
 test('renders the current state while Activity hides the component', () => {
   const state = proxy<{ users: { [id: string]: { name: string } } }>({

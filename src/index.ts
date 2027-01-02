@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useInsertionEffect,
-  useLayoutEffect,
-  useMemo,
-  useReducer,
-} from 'react';
+import { useEffect, useInsertionEffect, useMemo, useReducer } from 'react';
 import { subscribe, snapshot } from 'valtio/vanilla';
 import type { Snapshot } from 'valtio/vanilla';
 import { createTracker } from './tracker.js';
@@ -27,7 +21,6 @@ const createObserver = (proxy: object) => {
 
   return {
     track,
-    markWhole,
     render: (snapFromReducer: object) => {
       isScheduled = false;
       const current = snapshot(proxy);
@@ -44,6 +37,7 @@ const createObserver = (proxy: object) => {
     },
     commit: (snap: object) => {
       committed = snap;
+      markWhole(snap);
       // A write can come between the render and the commit.
       const current = snapshot(proxy);
       latest = isChanged(snap, current) ? snap : current;
@@ -110,10 +104,9 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
     // dependencies, so an effect would not run for the new snapshot.
     rerender(snap);
   }
-  // before a layout effect of a child, which can write to the state
+  // It has to run before the layout effects of a child, which can read the
+  // snapshot and write to the state.
   useInsertionEffect(() => observer.commit(snap));
-  // before an effect of a child, which can read the snapshot
-  useLayoutEffect(() => observer.markWhole(snap));
   useEffect(() => {
     const onChange = () => {
       if (observer.shouldRender()) {
