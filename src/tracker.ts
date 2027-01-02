@@ -131,7 +131,7 @@ export const createTracker = () => {
     return node.areOwnKeysRead && areOwnKeysChanged(prev, next);
   };
 
-  // An object with no reads under it at the commit is used as a whole. A read
+  // An object with no reads under it at this time is used as a whole. A read
   // after that, such as one by React's development tools, doesn't change it.
   const markWhole = (snap: object, marked = new Set<object>()) => {
     const node = nodes.get(snap);

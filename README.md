@@ -67,6 +67,9 @@ For `startTransition` to work, note that:
   even just before it in the same event handler,
   or when a component mounts, is shown again by `Activity`, gets another proxy,
   or starts to read another key.
+- If the state is written while the component renders, first outside of
+  a transition and then in one, a key that this render starts to read
+  can keep its old value on the screen until the transition ends.
 
 ## Differences from `useSnapshot`
 
@@ -83,6 +86,7 @@ Apart from concurrent rendering, these cases differ:
 - If a setter only changes an object that Valtio leaves as it is,
   such as with `this.date.setTime(value)`, the component doesn't re-render.
   Write a new value instead, such as `this.date = new Date(value)`.
+- After a change that the component didn't read, its next render calls it twice.
 - A component that writes to the state while it renders
   can make React throw "Too many re-renders".
 - `trackWhole` from `valtio` doesn't work with the result of `useValtio`,
@@ -108,6 +112,8 @@ return <div>{items[0].name}</div>;
   component didn't read what changed, as with `useSnapshot` in Valtio v3.
   So an effect that depends on the object runs again,
   and can loop if it changes the object and also sets a React state.
+- With React 18, server rendering logs a warning about `useLayoutEffect`,
+  as with `useSnapshot` in Valtio v3.
 - Functions from `proxy-compare`, such as `trackMemo` and `getUntracked`,
   don't work with the result of `useValtio`.
 

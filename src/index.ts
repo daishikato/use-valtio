@@ -12,15 +12,14 @@ import { createTracker } from './tracker.js';
 const createObserver = (proxy: object) => {
   const { track, isChanged, markWhole } = createTracker();
   let committed = snapshot(proxy);
-  // Differs from the committed one only in what the component didn't read.
+  // While subscribed, differs from the committed one only in what isn't read.
   let latest = committed;
   // Differs from the committed one until React commits it, if it does.
   let rendered = committed;
   // False also while `Activity` hides the component, which can still render.
   let isSubscribed = false;
   let isScheduled = false;
-  // Whether the last write needed no re-render.
-  let isSkipped = false;
+  let isLastWriteSkipped = false;
 
   // Without a subscription, no re-render is pending that would show the change.
   const isCommittedChanged = (current: object) =>
@@ -67,11 +66,11 @@ const createObserver = (proxy: object) => {
         // A render that is suspended has to end if what it read has changed.
         isScheduled =
           isRead || (rendered !== committed && isChanged(rendered, current));
-        isSkipped = !isScheduled;
+        isLastWriteSkipped = !isScheduled;
       }
       return isScheduled;
     },
-    hasMissed: () => isSkipped && isCommittedChanged(snapshot(proxy)),
+    hasMissed: () => isLastWriteSkipped && isCommittedChanged(snapshot(proxy)),
   };
 };
 
@@ -101,7 +100,7 @@ export function useValtio<State extends object>(proxy: State): Snapshot<State> {
   // per-proxy & per-hook observer, so that a memoized child gets the same object
   const observer = useMemo(() => createObserver(proxy), [proxy]);
   const [snapFromReducer, rerender] = useReducer(
-    (_prev: object, snap?: object) => snap || snapshot(proxy as object),
+    (_prev: object, nextSnap?: object) => nextSnap || snapshot(proxy as object),
     undefined,
     () => snapshot(proxy as object),
   );

@@ -182,6 +182,9 @@ describe('re-renders only for what the component reads', () => {
     const state = proxy<Record<string, number>>({ a: 1 });
     const keys = renderRead(state, (snap) => Object.keys(snap));
     const hasB = renderRead(state, (snap) => 'b' in snap);
+    const hasOwnB = renderRead(state, (snap) =>
+      Object.prototype.hasOwnProperty.call(snap, 'b'),
+    );
     act(() => {
       ++state.a!;
     });
@@ -191,10 +194,24 @@ describe('re-renders only for what the component reads', () => {
     });
     expect(keys()).toEqual(['a,c', 2]);
     expect(hasB()).toEqual(['false', 1]);
+    expect(hasOwnB()).toEqual(['false', 1]);
     act(() => {
       state.b = 1;
     });
     expect(hasB()).toEqual(['true', 2]);
+    expect(hasOwnB()).toEqual(['true', 2]);
+  });
+
+  test('key that stops being enumerable', () => {
+    const state = proxy<{ a: number; b?: number }>({ a: 1, b: 2 });
+    const keys = renderRead(state, (snap) => Object.keys(snap));
+    act(() => {
+      batch(() => {
+        delete state.b;
+        Object.defineProperty(state, 'b', { value: 2, enumerable: false });
+      });
+    });
+    expect(keys()).toEqual(['a', 2]);
   });
 
   test('order of keys', () => {

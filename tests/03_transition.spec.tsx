@@ -276,8 +276,8 @@ test('a write outside of a transition shows what the transition wrote', async ()
   expect(button.style.display).toBe('none');
 });
 
-// It passes without the fix where React starts over with its transition lanes,
-// which depends on the transitions before it, so it runs twice.
+// React gives its lanes to transitions in turn. Where it starts over with them,
+// the write renders first, which isn't this case, so the test runs twice.
 test.each([1, 2])(
   'a write before React continues a render keeps its content (run %i)',
   async () => {
